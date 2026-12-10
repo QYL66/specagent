@@ -1,4 +1,4 @@
-# Modified for LabDesk.
+# Modified for SpecAgent.
 target/
 temp
 .mvn/wrapper/maven-wrapper.jar

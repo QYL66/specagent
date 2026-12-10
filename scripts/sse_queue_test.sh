@@ -15,7 +15,7 @@ DIM='\033[2m'
 RESET='\033[0m'
 
 # ==================== 配置参数 ====================
-BASE_URL="${BASE_URL:-http://127.0.0.1:29090/api/store-agent}"
+BASE_URL="${BASE_URL:-http://127.0.0.1:29090/api/specagent}"
 QUESTION="${QUESTION:-你是谁？你是ChatGPT么？}"
 CONCURRENCY="${CONCURRENCY:-3}"
 TOKEN="${TOKEN:-03c34afe1127412b9c7050f495966b28}"

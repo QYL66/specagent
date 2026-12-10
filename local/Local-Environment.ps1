@@ -33,13 +33,13 @@ function Get-ManagedService([string]$Name) {
     }
 }
 
-function Invoke-StoreAgentCompose {
+function Invoke-SpecAgentCompose {
     & $DockerExe compose @ComposeOptions @args
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed (exit $LASTEXITCODE)." }
 }
 
 function Enter-StoreCatalogImportLock {
-    $mutex = [System.Threading.Mutex]::new($false, 'Global\DigitalStoreAgentCatalogImport')
+    $mutex = [System.Threading.Mutex]::new($false, 'Global\DigitalSpecAgentCatalogImport')
     try {
         if (-not $mutex.WaitOne([TimeSpan]::FromMinutes(30))) {
             throw 'Another catalogue import is still running.'

@@ -1,4 +1,4 @@
-# 数码商城智能体
+# 极询 SpecAgent｜数码导购与售后 Agentic RAG 系统
 
 面向小米商城中国大陆站的导购与售后问答。能查手机规格、比较机型、核对快充兼容性，并附上可核查的官方来源。
 
@@ -31,7 +31,7 @@ UI    ←── SSE ── AgentScope ReAct（流式正文与来源）
 
 ## 界面预览
 
-![数码商城智能体工作台，包含商品咨询、规格比对、促销政策和售后咨询四个入口](docs/images/store-agent-workbench.png)
+![极询 SpecAgent 工作台，包含商品咨询、规格比对、促销政策和售后咨询四个入口](docs/images/specagent-workbench.png)
 
 截图使用本机运行的前端和示例会话，展示商城快捷入口、历史会话与管理后台入口。
 
@@ -72,7 +72,7 @@ flowchart LR
 - **混合检索**。提取型号与功率词供 `tsvector` 匹配，用 `word_similarity` 处理短问题与长分块。关键词和向量结果经 RRF 融合后重排。本机启动默认使用 `PgHybrid`，可切回纯向量或选用 Elasticsearch。
 - **会话记忆**。事务外提取用户事实，提交时按预期消息游标校验，事实变更和游标推进在同一事务中完成。上下文压缩时保留近期消息和成对工具调用记录。
 
-[商城工具源码](mcp-server/src/main/java/io/github/qyl66/storeagent/mcp/store/StoreTools.java) · [PostgreSQL 关键词检索](rag/src/main/java/io/github/qyl66/storeagent/rag/core/keyword/PgKeywordRetrieverService.java) · [检索融合](rag/src/main/java/io/github/qyl66/storeagent/rag/core/retrieval/postprocessor/FusionPostProcessor.java) · [记忆事务](agent/src/main/java/io/github/qyl66/storeagent/agent/memory/AgentMemoryRepository.java)
+[商城工具源码](mcp-server/src/main/java/io/github/qyl66/specagent/mcp/store/StoreTools.java) · [PostgreSQL 关键词检索](rag/src/main/java/io/github/qyl66/specagent/rag/core/keyword/PgKeywordRetrieverService.java) · [检索融合](rag/src/main/java/io/github/qyl66/specagent/rag/core/retrieval/postprocessor/FusionPostProcessor.java) · [记忆事务](agent/src/main/java/io/github/qyl66/specagent/agent/memory/AgentMemoryRepository.java)
 
 <details>
 <summary>文档导入与服务组件</summary>
@@ -87,13 +87,13 @@ flowchart LR
 
 需要 Windows、JDK 17、Maven、Node.js 22.12 或更新 LTS 版本、Python 3.10 或更新版本，以及已启动 Linux 引擎的 Docker Desktop。准备 DeepSeek 与阿里云百炼 API Key，启动时在本机输入。
 
-本机启动器默认以 PostgreSQL 原生关键词检索与 pgvector 向量检索做 RRF 融合。需要回退时可用 `local/Start-StoreAgent.ps1 -RetrievalMode Vector`，ES 通过 `-RetrievalMode Keyword` 显式启用。首次运行前，若本机缺少镜像，可用 `docker pull <镜像>` 拉取 `pgvector/pgvector:pg16`、`redis:8.4-alpine`、`rustfs/rustfs:1.0.0-alpha.72` 和 `apache/rocketmq:5.2.0`。[Compose 配置](local/compose.yaml)
+本机启动器默认以 PostgreSQL 原生关键词检索与 pgvector 向量检索做 RRF 融合。需要回退时可用 `local/Start-SpecAgent.ps1 -RetrievalMode Vector`，ES 通过 `-RetrievalMode Keyword` 显式启用。首次运行前，若本机缺少镜像，可用 `docker pull <镜像>` 拉取 `pgvector/pgvector:pg16`、`redis:8.4-alpine`、`rustfs/rustfs:1.0.0-alpha.72` 和 `apache/rocketmq:5.2.0`。[Compose 配置](local/compose.yaml)
 
 ### 2. 下载并构建
 
 ```powershell
-git clone --depth 1 --branch main https://github.com/QYL66/digital-store-agent.git
-cd digital-store-agent
+git clone --depth 1 --branch main https://github.com/QYL66/specagent.git
+cd specagent
 mvn.cmd -DskipTests package
 Push-Location frontend
 npm.cmd ci
@@ -104,12 +104,12 @@ Pop-Location
 
 ### 3. 启动和登录
 
-1. 双击 [启动数码商城智能体](local/Start-StoreAgent.cmd)。首次启动会建立本机数据库、导入商城目录，并提示设置至少 12 个字符的管理员密码。按提示输入模型 Key。
+1. 双击 [启动极询 SpecAgent](local/Start-SpecAgent.cmd)。首次启动会建立本机数据库、导入商城目录，并提示设置至少 12 个字符的管理员密码。按提示输入模型 Key。
 2. 打开 [本机工作台](http://127.0.0.1:25173/chat)，使用 `admin` 和刚设置的密码登录。右上角可在「商城导购」和「知识问答」之间切换，知识问答输入框下方有「深度思考」开关。管理后台位于左侧「新建会话」下方。
-3. 要演示带引用的资料问答，双击 [导入商城知识库](local/Import-StoreAgentDemo.cmd)。用管理员密码认证后，脚本导入商城资料摘要并等待分块完成。
-4. 用完后双击 [停止服务](local/Stop-StoreAgent.cmd)。数据库和文档保存在 `digital-store-agent-catalog-local` 的 Compose 数据卷中。
+3. 要演示带引用的资料问答，双击 [导入商城知识库](local/Import-SpecAgentDemo.cmd)。用管理员密码认证后，脚本导入商城资料摘要并等待分块完成。
+4. 用完后双击 [停止服务](local/Stop-SpecAgent.cmd)。数据库和文档保存在 `digital-store-agent-catalog-local` 的 Compose 数据卷中。
 
-前端、应用后端和 MCP 的默认端口分别是 `25173`、`29090` 和 `29099`，应用 API 前缀为 `/api/store-agent`。遇到启动或分块失败，可查看 `local/logs/` 中对应服务日志，核对 Docker 状态、端口与模型权限。
+前端、应用后端和 MCP 的默认端口分别是 `25173`、`29090` 和 `29099`，应用 API 前缀为 `/api/specagent`。遇到启动或分块失败，可查看 `local/logs/` 中对应服务日志，核对 Docker 状态、端口与模型权限。
 
 ## 演示与验收
 
@@ -128,14 +128,14 @@ Pop-Location
 - **真实模型对话**。通过前端代理调用实际 SSE 接口，验证「最新的手机」、K90 与 K90 Pro Max 对比、同会话追问 PB2165、优惠券和售后查询。五轮都流式返回并正常结束。
 - **知识库引用**。用百炼向量模型导入 6 份样例资料，共生成 6 个分块。针对「换线后仍充不上电」发起资料问答，流式答案引用《手机无法充电与充电慢》，可通过引用预览核对排查说明和官方来源。
 
-启动后运行 `.\local\Verify-StoreAgentMcp.ps1` 可复验 MCP。运行 `.\local\Import-StoreCatalog.ps1` 可重复导入结构化数据并查看 `local/logs/catalog-coverage.json`。
+启动后运行 `.\local\Verify-SpecAgentMcp.ps1` 可复验 MCP。运行 `.\local\Import-StoreCatalog.ps1` 可重复导入结构化数据并查看 `local/logs/catalog-coverage.json`。
 
 ## 目录结构
 
 | 路径 | 内容 |
 | --- | --- |
 | [`frontend/`](frontend) | 商城问答、会话历史、账号与管理后台 |
-| [`bootstrap/`](bootstrap) | `StoreAgentApplication` 入口、模型和应用配置 |
+| [`bootstrap/`](bootstrap) | `SpecAgentApplication` 入口、模型和应用配置 |
 | [`agent/`](agent)、[`rag/`](rag) | Agent 对话、会话记忆、知识库、检索和流式回答 |
 | [`mcp-server/`](mcp-server) | 商城工具、目录查询与 MCP 服务 |
 | [`system/`](system)、[`framework/`](framework)、[`infra-ai/`](infra-ai) | 账号与管理、通用组件和模型适配 |

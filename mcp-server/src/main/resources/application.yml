@@ -4,11 +4,11 @@ server:
 
 spring:
   application:
-    name: store-agent-mcp-server
+    name: specagent-mcp-server
   datasource:
     url: jdbc:postgresql://127.0.0.1:25432/store_agent?client_encoding=UTF8
     username: postgres
     password: ${STORE_AGENT_PG_PASSWORD}
 
-store-agent:
+specagent:
   mcp-token: ${STORE_AGENT_MCP_TOKEN}

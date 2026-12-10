@@ -62,7 +62,7 @@ function AgentHeader({ meta, rawOpen, onToggleRaw, sidebarOpen, onToggleSidebar,
         >
           <Menu size={16} aria-hidden="true" />
         </button>
-        <span className="agent-wordmark">数码商城智能体</span>
+        <span className="agent-wordmark">{import.meta.env.VITE_APP_NAME}</span>
       </div>
 
       <div className="agent-header-center">

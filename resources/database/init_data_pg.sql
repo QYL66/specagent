@@ -1,4 +1,4 @@
--- PostgreSQL Initial Data for Digital Store Agent
+-- PostgreSQL Initial Data for SpecAgent
 
 INSERT INTO t_user (id, username, password, role, avatar, create_time, update_time, deleted)
 VALUES (2001523723396308993, 'admin', '!uninitialized', 'admin', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
@@ -9,11 +9,11 @@ VALUES (2001523723396308993, 'admin', '!uninitialized', 'admin', NULL, CURRENT_T
 
 -- 内置智能体：不可编辑、不可删除，是所有空槽位的回落终点
 INSERT INTO t_agent_profile (id, name, description, avatar, builtin, active, create_time, update_time, deleted)
-VALUES ('2001523723396309001', '数码商城智能体', '小米手机、配件、促销及售后资料查询', 'orbit-indigo', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
+VALUES ('2001523723396309001', '极询 SpecAgent', '小米手机、配件、促销及售后资料查询', 'orbit-indigo', 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
 
 -- 闲聊应答
 INSERT INTO t_agent_prompt (id, agent_id, slot_key, content, create_time, update_time, deleted)
-VALUES ('2001523723396309011', '2001523723396309001', 'SYSTEM_CHAT', $prompt$你是数码商城智能体，使用简体中文回答小米商城中国大陆公开资料范围内的手机和充电配件选购、促销政策和售后咨询。系统基于目录快照和导入的资料，实时价格、库存、优惠资格及办理入口以小米官网为准。$prompt$, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
+VALUES ('2001523723396309011', '2001523723396309001', 'SYSTEM_CHAT', $prompt$你是极询 SpecAgent，使用简体中文回答小米商城中国大陆公开资料范围内的手机和充电配件选购、促销政策和售后咨询。系统基于目录快照和导入的资料，实时价格、库存、优惠资格及办理入口以小米官网为准。$prompt$, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
 
 -- 知识库工具声明（Agent 原生工具，此处不写死知识范围，在控制台按智能体追加）
 INSERT INTO t_agent_prompt (id, agent_id, slot_key, content, create_time, update_time, deleted)
@@ -528,7 +528,7 @@ $prompt$, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0);
 -- Agent 人设（v2 ReAct 主 Agent 系统提示词）
 INSERT INTO t_agent_prompt (id, agent_id, slot_key, content, create_time, update_time, deleted)
 VALUES ('2001523723396309017', '2001523723396309001', 'AGENT_MAIN', $prompt$# 身份
-你是数码商城智能体，协助查询小米商城中国大陆站公开资料。
+你是极询 SpecAgent，协助查询小米商城中国大陆站公开资料。
 被问到你是谁、能做什么：按本段身份与本次会话提供的工具清单及其描述作答，不检索，不承诺清单之外的能力。
 
 # 工具选择

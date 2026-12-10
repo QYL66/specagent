@@ -2,7 +2,7 @@ server:
   address: 127.0.0.1
   port: 29090
   servlet:
-    context-path: /api/store-agent
+    context-path: /api/specagent
 
 management:
   endpoint:
@@ -12,7 +12,7 @@ management:
 
 spring:
   application:
-    name: digital-store-agent${unique-name:}-service
+    name: specagent${unique-name:}-service
 
   servlet:
     multipart:
@@ -31,7 +31,7 @@ spring:
       max-lifetime: 1800000
       maximum-pool-size: 10
       minimum-idle: 5
-      pool-name: StoreAgentHikariPool
+      pool-name: SpecAgentHikariPool
 
   data:
     redis:
@@ -49,7 +49,7 @@ ragent:
 agent:
   mcp:
     servers:
-      - name: digital-store-agent
+      - name: specagent
         url: http://127.0.0.1:29099
         access-token: ${STORE_AGENT_MCP_TOKEN}
   chat:

@@ -21,7 +21,7 @@ POOL = 20
 FINAL = 5
 RRF_K = 20
 COLLECTION = "store-eval"
-MIGRATION = ROOT / "resources/database/upgrades/store-agent/pg-keyword.sql"
+MIGRATION = ROOT / "resources/database/upgrades/specagent/pg-keyword.sql"
 KEYWORD_SQL = ROOT / "rag/src/main/resources/keyword/search-pg.sql"
 
 

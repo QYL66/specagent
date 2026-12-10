@@ -14,7 +14,7 @@ spring:
 agent:
   mcp:
     servers:
-      - name: digital-store-agent
+      - name: specagent
         url: http://127.0.0.1:29099
         access-token: ${STORE_AGENT_MCP_TOKEN}
 

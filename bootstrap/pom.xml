@@ -3,12 +3,12 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>io.github.qyl66.storeagent</groupId>
-        <artifactId>digital-store-agent</artifactId>
+        <groupId>io.github.qyl66.specagent</groupId>
+        <artifactId>specagent</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
 
-    <artifactId>store-agent-bootstrap</artifactId>
+    <artifactId>specagent-bootstrap</artifactId>
     <description>启动装配层：仅启动类与配置相关代码，业务代码禁止入内</description>
 
     <dependencies>
@@ -17,13 +17,13 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
-            <groupId>io.github.qyl66.storeagent</groupId>
+            <groupId>io.github.qyl66.specagent</groupId>
             <artifactId>rag</artifactId>
             <version>${project.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>io.github.qyl66.storeagent</groupId>
+            <groupId>io.github.qyl66.specagent</groupId>
             <artifactId>agent</artifactId>
             <version>${project.version}</version>
         </dependency>

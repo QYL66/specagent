@@ -130,10 +130,10 @@ def main():
     cases = json.loads(DATA.read_text(encoding="utf-8"))
     rows = [blank_row(case, turn, "Model service not available") for case in cases for turn in case["turns"]]
     if not args.unavailable:
-        base = f"http://127.0.0.1:{args.port}/api/store-agent"
+        base = f"http://127.0.0.1:{args.port}/api/specagent"
         session = requests.Session()
         session.trust_env = False
-        password = os.environ.get("STORE_AGENT_EVAL_PASSWORD") or getpass("Local Store Agent password: ")
+        password = os.environ.get("STORE_AGENT_EVAL_PASSWORD") or getpass("Local SpecAgent password: ")
         login = session.post(base + "/auth/login", json={"username": args.username, "password": password},
                              timeout=10, allow_redirects=False)
         token = (login.json().get("data") or {}).get("token")

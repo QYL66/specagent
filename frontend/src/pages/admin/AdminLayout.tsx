@@ -452,7 +452,7 @@ export function AdminLayout() {
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <h1 className="admin-sidebar__title">数码商城管理后台</h1>
+                <h1 className="admin-sidebar__title">{import.meta.env.VITE_APP_NAME} 管理后台</h1>
                 <p className="admin-sidebar__subtitle">Knowledge Console</p>
               </div>
             )}

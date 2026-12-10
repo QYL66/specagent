@@ -1,4 +1,4 @@
-# 数码商城智能体评测报告
+# 极询 SpecAgent评测报告
 
 ## 1. 评测口径与资产
 
@@ -31,7 +31,7 @@ Hit@5 按题统计是否至少命中一个正确分块。Recall@5 按题计算�
 
 检索计入查询向量化及数据库查询，混合组还计入关键词检索与 RRF。与同预算的向量加重排相比，Recall@5 提升 **16.7 个百分点**，漏召回率相对下降 **55.6%**，MRR@5 从 **0.767 提升至 0.883**。本地检索 P50 增加约 12.4 ms，沿用现有 PostgreSQL 就能部署，因此本机应用启动器默认启用 `PgHybrid`。
 
-旧表迁移、真实 PostgreSQL 下 Java 检索与 RRF 集成、通道配置和重排回归共 **24 项通过**。启动器可用 `-RetrievalMode Vector` 切回纯向量；部署 Elasticsearch 时可显式选用 `-RetrievalMode Keyword`。[启动配置](../local/Start-StoreAgent.ps1) · [中间件配置](../local/Start-Middleware.ps1)。
+旧表迁移、真实 PostgreSQL 下 Java 检索与 RRF 集成、通道配置和重排回归共 **24 项通过**。启动器可用 `-RetrievalMode Vector` 切回纯向量；部署 Elasticsearch 时可显式选用 `-RetrievalMode Keyword`。[启动配置](../local/Start-SpecAgent.ps1) · [中间件配置](../local/Start-Middleware.ps1)。
 
 ## 3. 端到端真实回答
 

@@ -18,7 +18,7 @@ export function ChangeLogsPage() {
                 </Button>
               </Link>
               <div>
-                <div className="text-sm font-semibold text-slate-900">数码商城智能体</div>
+                <div className="text-sm font-semibold text-slate-900">{import.meta.env.VITE_APP_NAME}</div>
                 <div className="text-xs text-slate-500">业务变更审计</div>
               </div>
             </div>

@@ -41,7 +41,8 @@ def events(response):
 def observe(session, base, question, conversation):
     started = time.perf_counter()
     result = {"status": "FAILED", "sse_first_event_ms": None, "sse_first_progress_ms": None,
-              "sse_first_text_ms": None, "answer": "", "tools": [], "notes": ""}
+              "sse_first_text_ms": None, "answer": "", "tools": [], "notes": "",
+              "task_id": None, "conversation_id": conversation, "unexpected_confirmation": False}
     tools = {}
     params = {"question": question}
     if conversation:
@@ -67,6 +68,8 @@ def observe(session, base, question, conversation):
                     continue
                 if kind == "meta":
                     conversation = payload.get("conversationId", conversation)
+                    result["conversation_id"] = conversation
+                    result["task_id"] = payload.get("taskId")
                 if kind in ("hint", "message", "block") and result["sse_first_progress_ms"] is None:
                     result["sse_first_progress_ms"] = event_ms
                 if kind == "message" and payload.get("type") == "answer":
@@ -82,7 +85,9 @@ def observe(session, base, question, conversation):
                 if kind == "finish":
                     finished = payload.get("messageStatus") in ("NORMAL", None)
                 if kind == "confirm":
+                    result["unexpected_confirmation"] = True
                     result["notes"] = "Unexpected write confirmation for a read-only case"
+                    break
             result["tools"] = list(tools.values())
             if result["status"] != "OK" and not result["notes"]:
                 result["notes"] = "Completed answer not observed"
@@ -123,11 +128,20 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--port", type=int, default=29090)
     parser.add_argument("--username", default="admin")
+    parser.add_argument("--case", action="append", metavar="ID", help="Run selected cases only (repeatable)")
     parser.add_argument("--skip-warmup", action="store_true", help="Use after warm-up in a prior capture")
     parser.add_argument("--unavailable", action="store_true", help="Write a clearly unscored roster without making requests")
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
     cases = json.loads(DATA.read_text(encoding="utf-8"))
+    if args.case:
+        unknown = set(args.case) - {case["case_id"] for case in cases}
+        if unknown:
+            parser.error("unknown cases: " + ", ".join(sorted(unknown)))
+        cases = [case for case in cases if case["case_id"] in args.case]
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name in ("e2e_eval_results.csv", "e2e_summary.json", "e2e_local_raw.jsonl"):
+        if (args.out / name).exists():
+            parser.error("use a fresh --out directory for each run")
     rows = [blank_row(case, turn, "Model service not available") for case in cases for turn in case["turns"]]
     if not args.unavailable:
         base = f"http://127.0.0.1:{args.port}/api/specagent"
@@ -154,17 +168,19 @@ def main():
                 consecutive_failures = 0 if result["status"] == "OK" else consecutive_failures + 1
             for case in cases:
                 conversation = None
+                previous_ok = True
                 for turn in case["turns"]:
                     row = rows[index]
                     index += 1
                     if calls >= MAX_CALLS or consecutive_failures >= 3:
                         row["notes"] = "Run stopped after consecutive failures or the request cap"
                         continue
-                    if turn["turn_index"] > 1 and not conversation:
-                        row.update(status="SKIPPED", notes="No conversation ID from turn one")
+                    if turn["turn_index"] > 1 and (not previous_ok or not conversation):
+                        row.update(status="SKIPPED", notes="Previous turn did not complete with a conversation ID")
                         continue
                     calls += 1
                     result, conversation = observe(session, base, turn["user_query"], conversation)
+                    previous_ok = result["status"] == "OK"
                     raw.write(json.dumps({"case_id": row["case_id"], "turn": row["turn_index"],
                                          **result}, ensure_ascii=False) + "\n")
                     raw.flush()

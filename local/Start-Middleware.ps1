@@ -54,5 +54,7 @@ foreach ($key in $files.Keys) {
     Invoke-SpecAgentCompose @dbArgs --single-transaction -f $remote | Out-Null
     Invoke-SpecAgentCompose exec -T postgres rm $remote
 }
+# The seed writes SQL directly, so invalidate the same cache as skill management.
+Invoke-SpecAgentCompose exec -T redis redis-cli -e DEL 'ragent:agent:enabled-skills:v1' | Out-Null
 & (Join-Path $SetupDir 'Import-StoreCatalog.ps1')
 Invoke-SpecAgentCompose @dbArgs -c "SELECT extversion AS pgvector_version FROM pg_extension WHERE extname='vector';"

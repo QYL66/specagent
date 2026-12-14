@@ -118,9 +118,9 @@ class AgentScopeSkillActivationLifecycleTest {
     private static ReActAgent buildAgent(Model model, AtomicBoolean returnSubmitted) {
         AgentMemoryProperties memoryProperties = mock(AgentMemoryProperties.class);
         when(memoryProperties.isSummaryEnabled()).thenReturn(true);
-        when(memoryProperties.resolveCompactTriggerChars()).thenReturn(1);
+        when(memoryProperties.resolveCompactTriggerChars()).thenReturn(2);
         when(memoryProperties.resolveKeepRecentChars()).thenReturn(1);
-        when(memoryProperties.resolveTrimTriggerChars()).thenReturn(Integer.MAX_VALUE);
+        when(memoryProperties.resolveTrimTriggerChars()).thenReturn(1);
         AgentConversationSummarizer summarizer = mock(AgentConversationSummarizer.class);
         when(summarizer.summarize(anyList(), nullable(String.class), any()))
                 .thenReturn("已压缩的早期对话，不保留退货手册正文。");

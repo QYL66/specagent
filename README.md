@@ -48,6 +48,8 @@ UI    ←── SSE ── AgentScope ReAct（流式正文与来源）
 | 充电配件 | 分别列出手机协议、配件的标称输出和兼容证据。只有系列级证据时，提示具体机型的实际功率待确认。 |
 | 促销与售后 | 查阅优惠券、价保、售后政策和充电故障资料。按城市查询已收录网点，缺少记录时给出官方查询入口。 |
 
+本机启动时会为快充兼容和充电故障排查初始化两份技能手册，可在管理后台编辑或停用。模型按需加载手册，先问清缺失的型号或症状，再调用现有只读工具核对证据。[技能初始化](resources/database/specagent_seed.sql)
+
 ### 知识库与管理后台
 
 商城摘要可导入知识库。RustFS 存放文档，RocketMQ 投递分块任务，后端解析并计算向量后写入 PostgreSQL/pgvector。资料问答流式返回结果，可展开引用核对。管理员可以维护知识库、文档、工具与示例问题，并查看检索链路。
@@ -70,7 +72,7 @@ flowchart LR
 
 - **商城工具**。规格比对按机型返回出处。快充查询把手机支持的协议、配件标称输出和具体配对证据分开，缺少配对证据时提示实际协商功率待核实。
 - **混合检索**。提取型号与功率词供 `tsvector` 匹配，用 `word_similarity` 处理短问题与长分块。关键词和向量结果经 RRF 融合后重排。本机启动默认使用 `PgHybrid`，可切回纯向量或选用 Elasticsearch。
-- **会话记忆**。事务外提取用户事实，提交时按预期消息游标校验，事实变更和游标推进在同一事务中完成。上下文压缩时保留近期消息和成对工具调用记录。
+- **会话记忆**。事实变更与消息游标推进在同一事务提交。长会话先估算旧工具结果可回收的字符数，裁剪足够时跳过摘要调用，保留近期消息、成对工具调用和仍在上下文中的技能正文。裁剪策略适配自 [Ragent d3b5419](https://github.com/nageoffer/ragent/commit/d3b541916e93b3d710c8f174e62fc926940b57a2)。
 
 [商城工具源码](mcp-server/src/main/java/io/github/qyl66/specagent/mcp/store/StoreTools.java) · [PostgreSQL 关键词检索](rag/src/main/java/io/github/qyl66/specagent/rag/core/keyword/PgKeywordRetrieverService.java) · [检索融合](rag/src/main/java/io/github/qyl66/specagent/rag/core/retrieval/postprocessor/FusionPostProcessor.java) · [记忆事务](agent/src/main/java/io/github/qyl66/specagent/agent/memory/AgentMemoryRepository.java)
 

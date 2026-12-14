@@ -80,3 +80,17 @@ docker stop store-benchmark
 ```powershell
 python docs/benchmark/run_e2e.py --out D:/path/to/e2e-results
 ```
+
+### 离线复评和重复运行
+
+用 `--case` 选题，每次运行写入不同目录。收集的 JSONL 保留回答、工具状态、确认事件和可用于定位请求的任务 ID。复评器读取多份独立采集文件，核对每轮完成状态、预期工具、来源 URL 是否出现在回答里，以及只读题有无意外确认。澄清轮允许加载手册，其他查询工具视为过早调用。
+
+```powershell
+python docs/benchmark/run_e2e.py --case CL-02 --out .output/regression/a
+python docs/benchmark/run_e2e.py --case CL-02 --out .output/regression/b
+python docs/benchmark/score_e2e.py --case CL-02 .output/regression/a/e2e_local_raw.jsonl .output/regression/b/e2e_local_raw.jsonl
+```
+
+`pass_k` 统计同一题的 k 次尝试全部通过程序检查的比例，同时给出可评分题数与所选题数。缺少录制轮次且未观察到失败的尝试记为 `incomplete`。复评报告记录题库、录制文件的 SHA-256 和评分规则版本。关键事实、追问是否命中所缺字段、快充功率的证据归属仍需人工复核。
+
+冷启动对照使用专用评测实例，以 `--agent.memory.long-term-enabled=false` 启动后端，各次使用相同目录和模型配置。要评估长期记忆，应保持记忆开启并为独立尝试准备等价的初始账号状态。两种运行的指标应分别解释。

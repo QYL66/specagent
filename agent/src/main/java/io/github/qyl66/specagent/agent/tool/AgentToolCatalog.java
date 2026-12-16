@@ -195,7 +195,12 @@ public class AgentToolCatalog {
         }
 
         public McpToolFingerprint fingerprint() {
-            return new McpToolFingerprint(toolId, displayName, description, inputSchema, readOnly, needsConfirm);
+            return new McpToolFingerprint(toolId, displayName, description, inputSchema, readOnly, needsConfirm,
+                    remote.client().getName());
+        }
+
+        public boolean isReadOnlyCatalogueTool(String name) {
+            return name.equals(toolId) && readOnly && "specagent".equals(remote.client().getName());
         }
 
     }
@@ -260,6 +265,11 @@ public class AgentToolCatalog {
             return fingerprint;
         }
 
+        public boolean canRunStorefrontPairing() {
+            return bindings.stream().anyMatch(binding -> !binding.needsConfirm()
+                    && binding.isReadOnlyCatalogueTool(StorefrontAnswerPolicy.PAIRING_TOOL));
+        }
+
         /**
          * 工具展示名，未收录的返回原始名
          */
@@ -316,6 +326,7 @@ public class AgentToolCatalog {
             String description,
             Map<String, Object> inputSchema,
             boolean readOnly,
-            boolean needsConfirm) {
+            boolean needsConfirm,
+            String serverName) {
     }
 }

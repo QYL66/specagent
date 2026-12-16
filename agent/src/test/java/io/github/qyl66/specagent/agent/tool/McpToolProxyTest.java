@@ -23,11 +23,19 @@ import io.github.qyl66.specagent.agent.dto.AgentSource;
 import io.github.qyl66.specagent.agent.skill.AgentSkillMaskingMiddleware;
 import io.github.qyl66.specagent.agent.tool.AgentMcpClients.RemoteTool;
 import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.McpToolBinding;
+import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ToolSchema;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.core.tool.mcp.McpMeta;
@@ -42,9 +50,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -119,6 +129,55 @@ class McpToolProxyTest {
                 text -> assertThat(text.getText()).isEqualTo("商品规格"));
         assertThat(facts.toolFact("catalogue-call").sources()).containsExactly(
                 new AgentSource("规格页", "https://www.mi.com/catalogue", "2026-11-20"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PB2165给红米K90能跑多少瓦？,true", "如何查看售后进度？,false"})
+    void usesTheReadOnlyCatalogueWithoutAskingTheModelToSelectIt(String question, boolean paired) {
+        String name = StorefrontAnswerPolicy.PAIRING_TOOL;
+        when(client.getName()).thenReturn("specagent");
+        Tool definition = Tool.builder().name(name).description("快充兼容核对")
+                .inputSchema(new JsonSchema("object", Map.of(), List.of(), null, null, null))
+                .annotations(new ToolAnnotations(null, true, null, null, null, null)).build();
+        var binding = McpToolBinding.of(name, name, null, false, new RemoteTool(definition, client));
+        assertThat(new AgentToolCatalog.ResolvedCatalog("检索", null, List.of(binding), List.of(), List.of())
+                .canRunStorefrontPairing()).isTrue();
+        String verified = "仅有端口标称，实际协商功率未确认。";
+        if (paired) {
+            when(client.callTool(eq(name), anyMap(), anyMap())).thenReturn(Mono.just(CallToolResult.builder()
+                    .content(List.of(new TextContent(verified))).isError(false)
+                    .meta(Map.of(StorefrontAnswerPolicy.PAIR_EVIDENCE_META, Map.of("display", verified))).build()));
+        }
+        var toolkit = new Toolkit();
+        toolkit.registerAgentTool(new McpToolProxy(binding));
+        Model normal = new Model() {
+            @Override
+            public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+                assertThat(paired).isFalse();
+                return Flux.just(ChatResponse.builder().finishReason("stop")
+                        .content(List.of(TextBlock.builder().text("普通售后回答").build())).build());
+            }
+
+            @Override
+            public String getModelName() {
+                return "ordinary-test-model";
+            }
+        };
+        var agent = ReActAgent.builder().name("storefront-verification").model(normal).toolkit(toolkit)
+                .middleware(new StorefrontPairingMiddleware()).maxIters(3).build();
+        var facts = new AgentToolExecutionFacts("catalogue-run", Clock.systemUTC());
+        var context = RuntimeContext.builder().userId("fixture").sessionId("fixture")
+                .put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts)
+                .put(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question)).build();
+        var answer = agent.call(List.of(new UserMessage(question)), context).block(Duration.ofSeconds(7));
+        assertThat(answer).isNotNull();
+        assertThat(answer.getTextContent()).isEqualTo(paired ? verified : "普通售后回答");
+        if (paired) {
+            verify(client).callTool(eq(name), anyMap(),
+                    eq(Map.of(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question))));
+        } else {
+            verify(client, never()).callTool(eq(name), anyMap(), anyMap());
+        }
     }
 
     @ParameterizedTest

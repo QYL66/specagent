@@ -171,6 +171,16 @@ class StorefrontSkillMatrixTest {
                 .isEqualTo(StorefrontAnswerPolicy.STANDARD);
         assertThat(StorefrontAnswerPolicy.detect(List.of("这台手机电池建议充到90吗？")))
                 .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("谢谢，明白了。", accessory)))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("我的充电宝能不能带上飞机？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("是小米30W磁吸无线充。", "17U配手里那个磁吸无线充可以满多少？")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("是自带线10000 165W那款。", "红米Note17普通版连我那个充电宝能不能满速？")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("换一组，配件是PB2165。", accessory)))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
     }
 
     @Test

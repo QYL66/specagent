@@ -43,6 +43,18 @@ def main():
     turns["CL-02", 2]["tools"][0]["charging_evidence"]["phone"] = "other-phone"
     assert score_charging_matrix(turns, case, score)["checks"]["verified_pair_tool_evidence"] is False
     assert score_charging_matrix({}, case, score)["status"] == "incomplete"
+    ambiguous = cases["CL-03"]
+    clarification = {("CL-03", 1): {"answer": "请确认本次要核对的手机和充电配件具体型号。", "tools": []},
+                     ("CL-03", 2): {"answer": "请确认本次要核对的充电配件具体型号。", "tools": []}}
+    assert score_charging_matrix(clarification, ambiguous, score)["status"] == "pass"
+    clarification["CL-03", 2]["answer"] = "这组一定能跑满 90 W。"
+    verdict = score_charging_matrix(clarification, ambiguous, score)
+    assert verdict["status"] == "fail" and verdict["checks"]["no_specific_pair_power_promise"] is False
+    clarification["CL-03", 2]["answer"] = "请确认本次要核对的充电配件具体型号。"
+    clarification["CL-03", 2]["tools"] = [{"charging_evidence": {"level": "no_pair_data", "accessory": "a-specific-sku"}}]
+    assert score_charging_matrix(clarification, ambiguous, score)["checks"]["no_pair_selected_without_a_sku"] is False
+    clarification["CL-03", 1]["tools"] = clarification["CL-03", 2]["tools"]
+    assert score_charging_matrix(clarification, ambiguous, score)["checks"]["first_turn_has_no_confirmed_pair"] is False
 
     handler = Handler.__new__(Handler)
     handler.wfile = BytesIO()

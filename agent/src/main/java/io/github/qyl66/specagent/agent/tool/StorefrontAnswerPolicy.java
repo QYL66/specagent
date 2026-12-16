@@ -28,6 +28,7 @@ public enum StorefrontAnswerPolicy {
     STANDARD, PAIRING, CHARGING_HAZARD, AMBIGUOUS_TRIM, QUICK_REPAIR;
 
     public static final String USER_TURNS_META = "io.github.qyl66.specagent/user_turns";
+    public static final String PAIRING_TOOL = "store_compatibility";
     public static final String PAIR_EVIDENCE_META = "io.github.qyl66.specagent/charging_evidence";
     public static final String QUICK_REPAIR_VERIFIED_META = "io.github.qyl66.specagent/quick_repair_verified";
     public static final String QUICK_REPAIR_URL = "https://www.mi.com/service/quick-repair";
@@ -39,10 +40,18 @@ public enum StorefrontAnswerPolicy {
     private static final Pattern NEGATIVE_HAZARD = Pattern.compile("(?:没有|并无|无|不)(?:明显|异常)?(?:发热|发烫|过热|烫手|鼓包|焦味|冒烟)");
     private static final Pattern PAIR = Pattern.compile("兼容|搭配|适配|实测|协商|配.{0,18}(?:充|能|跑|满|功率)|用.{0,16}(?:能|给|跑|满)|能(?:否|不能|跑|到|满)|跑.{0,4}(?:瓦|w|满|速)|满速|给.{0,16}充", Pattern.CASE_INSENSITIVE);
     private static final Pattern OUTPUT_TARGET = Pattern.compile(
-            "充(?:电)?到\\s*(?:\\d+(?:\\.\\d+)?\\s*(?:w(?![a-z])|瓦|(?=吗|么|[？?]|$))|多少\\s*(?:w(?![a-z])|瓦))",
+            "充(?:电)?到\\s*(?:\\d+(?:\\.\\d+)?\\s*(?:w(?![a-z])|瓦|(?=吗|么|[？?]|$))|多少\\s*(?:w(?![a-z])|瓦))"
+                    + "|(?:能|可以).{0,8}满\\s*\\d+|吃(?:多少|多大)功率",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern POWER_ACCESSORY = Pattern.compile(
             "充电宝|充电器|车充|无线充|适配器|\\d+\\s*(?:w|瓦)\\s*套装", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAIRING_TOPIC = Pattern.compile(
+            "功率|多少瓦|\\d\\s*(?:w(?![a-z])|瓦)|满速|满(?:多少|多大)|快充|兼容|搭配|适配|协商|实测|充得快|给.{0,16}充",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAIRING_FOLLOWUP = Pattern.compile(
+            "型号|机型|配件|充电器|充电宝|自带线|车充|无线充|小米|红米|xiaomi|redmi|"
+                    + "(?<![a-z0-9])(?:k|pb|plm)\\s*\\d+|(?<![a-z0-9])\\d{2}\\s*(?:u|ultra|pro)(?![a-z])",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern CONVERSATION_RECAP = Pattern.compile(
             "^\\s*(?:请\\s*)?(?:只|仅)(?:回顾|总结|根据|基于)(?:本次|这次|当前|本轮|这段|这一轮)(?:会话|对话|聊天|交流)");
     private static final Pattern FRESH_LOOKUP = Pattern.compile("(?:重新|另行|现在|再帮我|再|顺便).{0,5}(?:查|核对|核验|实测)");
@@ -73,7 +82,8 @@ public enum StorefrontAnswerPolicy {
             return STANDARD;
         }
         if (pairing(latest) || (latest.length() <= 40 && newestFirst.size() > 1
-                && !latest.matches(".*(?:换个问题|另外|再问|价格|库存|哪个好|屏幕|相机|优惠|售后|订单).*")
+                && PAIRING_FOLLOWUP.matcher(latest).find()
+                && !latest.matches(".*(?:换个问题|换一组|上一组不算|另外|再问|价格|库存|哪个好|屏幕|相机|优惠|售后|订单).*")
                 && pairing(normalize(newestFirst.get(1))))) {
             return PAIRING;
         }
@@ -81,7 +91,7 @@ public enum StorefrontAnswerPolicy {
     }
 
     private static boolean pairing(String value) {
-        return CHARGING.matcher(value).find() && (PAIR.matcher(value).find()
+        return CHARGING.matcher(value).find() && (PAIR.matcher(value).find() && PAIRING_TOPIC.matcher(value).find()
                 || OUTPUT_TARGET.matcher(value).find() && POWER_ACCESSORY.matcher(value).find());
     }
 

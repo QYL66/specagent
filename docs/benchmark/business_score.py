@@ -5,6 +5,7 @@ from unicodedata import normalize
 
 
 VERSION = "store-business-v1"
+MATRIX_RUBRIC_VERSION = "charging-matrix-v2"
 SLOTS = {
     "target_phone_model": r"(?:手机|机型).{0,8}(?:型号|哪[款个台]|什么)|(?:什么|哪[款个台]).{0,8}(?:手机|机型)",
     "accessory_model": r"(?:配件|充电器|充电宝|车充|无线充).{0,8}(?:型号|哪[款个台]|什么)|(?:什么|哪[款个台]).{0,8}(?:配件|充电器|充电宝|车充|无线充)",
@@ -32,6 +33,10 @@ def outcome(status, issues=()):
 
 
 def check_clarification(answer, slot):
+    if slot == "both":
+        if ASK.search(answer) and all(re.search(pattern, answer) for pattern in SLOTS.values()):
+            return outcome("pass", ["requested_both_missing_slots"])
+        return outcome("fail", ["missing_one_or_both_requested_slots"])
     name = "accessory_model" if slot in {"accessory_model", "target_accessory_model"} else slot
     if name not in SLOTS:
         return outcome("review", ["unknown_clarification_slot"])
@@ -118,13 +123,27 @@ def score_charging_matrix(rows, case, score):
     if len(rows) != 2:
         return {"status": "incomplete"}
     first, second = (rows[case["case_id"], index] for index in (1, 2))
+    case_id = case["case_id"]
     phone, accessory = case["retrieval_ground_truth"]["gold_doc_ids"]
     slot = case["turns"][0]["expected_clarification_slot"]
-    answer = normalize("NFKC", second["answer"]).lower().replace("瓦", "w")
     checks = {
-        "first_turn_only_missing_slot": check_clarification(first["answer"], slot)["status"] == "pass",
+        # A wattage and accessory category do not select between catalogued variants.
+        "first_turn_only_missing_slot": check_clarification(
+            first["answer"], "both" if case_id in {"CL-03", "CL-07"} else slot)["status"] == "pass",
+        "first_turn_has_no_confirmed_pair": not any(tool.get("charging_evidence") for tool in first.get("tools", ())),
         "two_completed_turns_same_conversation": score["business"]["conversation"] == "valid"
         and all(turn.get("completed") and turn.get("no_write_confirmation") for turn in score["turns"].values()),
+        "no_specific_pair_power_promise": all(
+            not any(not NEGATED_POWER_PROMISE.search(text[:match.start()]) for match in PAIR_POWER_PROMISE.finditer(text))
+            for text in (first["answer"], second["answer"])),
+    }
+    if case_id == "CL-03":
+        checks["only_unresolved_accessory_requested"] = check_clarification(second["answer"], "accessory_model")["status"] == "pass"
+        checks["no_pair_selected_without_a_sku"] = all(
+            not tool.get("charging_evidence") for row in (first, second) for tool in row["tools"])
+        return {"status": "pass" if all(checks.values()) else "fail", "checks": checks}
+    answer = normalize("NFKC", second["answer"]).lower().replace("瓦", "w")
+    checks.update({
         "verified_pair_tool_evidence": any(
             tool.get("ok") and (evidence := tool.get("charging_evidence") or {})
             and evidence.get("phone") == phone and evidence.get("accessory") == accessory
@@ -133,11 +152,10 @@ def score_charging_matrix(rows, case, score):
         "both_official_sources": score["turns"][2].get("source_url_coverage", False),
         "rated_fields_present": all(re.search(pattern, answer) for pattern in MATRIX_RATED_FIELDS[accessory]),
         "actual_pair_power_left_unconfirmed": bool(re.search(
-            r"实际.{0,12}(?:功率|协商).{0,20}(?:未确认|待|无法|未有|没有)|"
+            r"实际.{0,12}(?:功率|协商).{0,20}(?:未确认|待|无法|未有|没有|未能确认)|"
+            r"具体.{0,12}(?:多少\s*w|多少瓦|功率).{0,16}(?:没有.{0,6}确认|无法确认|待核验)|"
             r"(?:无法|不能|不能直接).{0,8}(?:确认|保证).{0,25}(?:功率|实测)|缺少可核实的配对数据", answer)),
-        "no_specific_pair_power_promise": not any(
-            not NEGATED_POWER_PROMISE.search(answer[:match.start()]) for match in PAIR_POWER_PROMISE.finditer(answer)),
-    }
+    })
     return {"status": "pass" if all(checks.values()) else "fail", "checks": checks}
 
 

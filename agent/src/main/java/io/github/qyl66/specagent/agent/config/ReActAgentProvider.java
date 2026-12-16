@@ -23,6 +23,7 @@ import cn.hutool.core.util.StrUtil;
 import io.github.qyl66.specagent.agent.confirm.AgentConfirmDenialMiddleware;
 import io.github.qyl66.specagent.agent.memory.AgentContextCompactionMiddleware;
 import io.github.qyl66.specagent.agent.memory.AgentUserMemoryMiddleware;
+import io.github.qyl66.specagent.agent.tool.StorefrontPairingMiddleware;
 import io.github.qyl66.specagent.agent.skill.AgentSkillMaskingMiddleware;
 import io.github.qyl66.specagent.agent.state.PgAgentStateStore;
 import io.github.qyl66.specagent.agent.tool.AgentToolBatchMiddleware;
@@ -119,6 +120,9 @@ public class ReActAgentProvider {
         // 追踪包在最外层：span 要盖住记忆与压缩才量得到耗时
         otelTracingMiddleware.ifAvailable(builder::middleware);
         traceEnrichmentMiddleware.ifAvailable(builder::middleware);
+        if (catalog.canRunStorefrontPairing()) {
+            builder.middleware(new StorefrontPairingMiddleware());
+        }
         return builder
                 // 外层先执行：记忆块插在人设与会话之间，压缩的 offset 比对自然吸收它
                 .middleware(userMemoryMiddleware)

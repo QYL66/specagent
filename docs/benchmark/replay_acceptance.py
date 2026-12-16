@@ -12,7 +12,7 @@ from random import Random
 from subprocess import SubprocessError
 from tempfile import TemporaryDirectory
 
-from business_score import score_charging_matrix
+from business_score import MATRIX_RUBRIC_VERSION, score_charging_matrix
 from replay_model import Meter, RESERVE
 from run_paid_ab import BUDGET, MODEL, append, put
 
@@ -71,6 +71,7 @@ def plan(args):
     spec = {"mode": args.mode, "model": MODEL, "suites": suites, "dataset_sha256": {
             name: sha256(raw).hexdigest() for name, raw in datasets.items()}, "phases": phases,
             "business_rules_sha256": sha256(BUSINESS_RULES_PATH.read_bytes()).hexdigest(),
+            "matrix_rubric_version": MATRIX_RUBRIC_VERSION,
             "matrix_rubric_sha256": sha256((HERE / "business_score.py").read_bytes()).hexdigest(),
             "matrix_execution": {"seed": args.matrix_seed, "order_by_repeat": matrix_order},
             "window": {"characters": 100_000, "turns_per_scenario": window_turns,

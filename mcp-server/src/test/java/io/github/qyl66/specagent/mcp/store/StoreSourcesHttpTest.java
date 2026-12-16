@@ -96,6 +96,10 @@ class StoreSourcesHttpTest {
                 .isEqualTo("请确认本次要核对的充电配件具体型号。");
         assertThat(catalogue.compatibilityForTurns(List.of("红米K80普通款。", "小米90W套装一直充到90吗？")).text())
                 .isEqualTo("请确认本次要核对的充电配件具体型号。");
+        assertThat(catalogue.compatibilityForTurns(List.of("是小米90W充电器套装。", "红米K80普通款。")).chargingEvidence())
+                .containsEntry("phone", "redmi-k80").containsEntry("accessory", "mi-90w-charger-kit");
+        assertThat(catalogue.compatibilityForTurns(List.of("换一组，配件是PB2165。", "红米K80配PB2165。")).text())
+                .isEqualTo("请确认本次要核对的手机具体型号。");
     }
 
     @Test

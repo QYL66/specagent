@@ -56,7 +56,6 @@ public class McpToolProxy extends McpTool {
 
     private static final String CALL_FAILED_MESSAGE = "工具调用失败，请稍后重试";
     private static final String MASKED_TOOL_MESSAGE = "该工具尚未解锁。请根据当前任务，从 load_skill 的技能清单中选择并加载对应手册，再调用此工具。";
-    private static final String CATALOGUE_MCP_SERVER = "specagent";
     private final boolean needsConfirm;
     private final boolean catalogueCompatibility;
     private final boolean cataloguePolicy;
@@ -68,10 +67,8 @@ public class McpToolProxy extends McpTool {
                 binding.remote().client().getName(), binding.readOnly());
         this.needsConfirm = binding.needsConfirm();
         this.client = binding.remote().client();
-        this.catalogueCompatibility = "store_compatibility".equals(binding.toolId())
-                && CATALOGUE_MCP_SERVER.equals(client.getName()) && binding.readOnly();
-        this.cataloguePolicy = "store_policy".equals(binding.toolId())
-                && CATALOGUE_MCP_SERVER.equals(client.getName()) && binding.readOnly();
+        this.catalogueCompatibility = binding.isReadOnlyCatalogueTool(StorefrontAnswerPolicy.PAIRING_TOOL);
+        this.cataloguePolicy = binding.isReadOnlyCatalogueTool("store_policy");
     }
 
     @Override

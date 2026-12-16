@@ -32,7 +32,8 @@ import java.util.regex.Pattern;
 
 /** Resolves current-conversation user mentions using the catalogue, independently of model arguments. */
 final class StorePairMentions {
-    private static final Pattern RESET_SCOPE = Pattern.compile("帮(?:同事|朋友|家人)|替(?:别人|朋友|同事)|给(?:我爸|我妈|同事|朋友)|另一个人");
+    private static final Pattern RESET_SCOPE = Pattern.compile(
+            "帮(?:同事|朋友|家人)|替(?:别人|朋友|同事)|给(?:我爸|我妈|同事|朋友)|另一个人|换一组|换个(?:问题|搭配)|上一组不算");
     private static final Pattern CORRECTION = Pattern.compile("不是.+?(?:而是|[，,]是)|原来是.+?(?:现在是|改成)|改用|改成|换成");
     private static final Pattern ACCESSORY_SKU = Pattern.compile("[a-z]{2,6}\\d+[a-z]*");
 

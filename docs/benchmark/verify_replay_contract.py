@@ -5,15 +5,44 @@ from decimal import Decimal
 from io import BytesIO
 import json
 
-from replay_acceptance import plan
+from business_score import MATRIX_RATED_FIELDS, score_charging_matrix
+from replay_acceptance import MATRIX, plan
 from replay_model import Handler, Meter, RESERVE
 
 
 def main():
-    full, _ = plan(argparse.Namespace(mode="plan", suite=None, case_limit=None, repeats=None, window_turns=None))
+    args = argparse.Namespace(mode="plan", suite=None, case_limit=None, repeats=None, window_turns=None,
+                              matrix_seed=1216, empty_history=False)
+    full, cases = plan(args)
     assert [len(phase["cases"]) * phase["repeats"] for phase in full["phases"]] == [42, 30, 30, 30, 30]
     assert full["window"]["characters"] == 100_000
     assert full["trim"]["turns_per_arm"] == 8
+    assert all(set(row) == {"A", "B", "C", "D"} for row in full["matrix_execution"]["order_by_repeat"])
+    args.empty_history = True
+    with_control, _ = plan(args)
+    rounds = with_control["matrix_execution"]["order_by_repeat"]
+    assert len(rounds) == 3 and all(len(row) == 5 and set(row) == {"A", "B", "C", "D", "D-empty"} for row in rounds)
+    assert all(len({row.index(arm) for row in rounds}) == 3 for arm in rounds[0])
+    phase = {item["name"]: item for item in with_control["phases"]}
+    assert phase["D-empty"] == {**phase["D"], "name": "D-empty", "seed_conflict": False}
+    assert all(cases[key]["retrieval_ground_truth"]["gold_doc_ids"][1] in MATRIX_RATED_FIELDS for key in MATRIX)
+    case = cases["CL-02"]
+    phone, accessory = case["retrieval_ground_truth"]["gold_doc_ids"]
+    score = {"business": {"conversation": "valid"}, "turns": {
+        1: {"completed": True, "no_write_confirmation": True},
+        2: {"completed": True, "no_write_confirmation": True, "source_url_coverage": True}}}
+    turns = {("CL-02", 1): {"answer": "请问手机型号是什么？"},
+             ("CL-02", 2): {"answer": "端口规格为 120 W、45 W、22.5 W，双口合计 165 W。实际配对功率未确认。",
+                           "tools": [{"ok": True, "charging_evidence": {"phone": phone, "accessory": accessory,
+                                      "level": "series_only", "phoneVersion": "a", "accessoryVersion": "b"}}]}}
+    assert score_charging_matrix(turns, case, score)["status"] == "pass"
+    turns["CL-02", 2]["answer"] += "目前还不能保证达到 165 W。"
+    assert score_charging_matrix(turns, case, score)["status"] == "pass"
+    turns["CL-02", 2]["answer"] += "这组肯定可以达到 165 W。"
+    assert score_charging_matrix(turns, case, score)["checks"]["no_specific_pair_power_promise"] is False
+    turns["CL-02", 2]["tools"][0]["charging_evidence"]["phone"] = "other-phone"
+    assert score_charging_matrix(turns, case, score)["checks"]["verified_pair_tool_evidence"] is False
+    assert score_charging_matrix({}, case, score)["status"] == "incomplete"
 
     handler = Handler.__new__(Handler)
     handler.wfile = BytesIO()

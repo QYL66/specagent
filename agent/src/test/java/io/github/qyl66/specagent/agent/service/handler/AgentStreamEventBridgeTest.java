@@ -537,6 +537,29 @@ class AgentStreamEventBridgeTest {
                         tuple("call-2", 1, "done", "第二单已提交"));
     }
 
+    @Test
+    void shouldKeepTheSameToolPreviewAtTheDisplayBoundaryInStreamAndHistory() {
+        String tool = "search_knowledge";
+        String belowLimit = "证".repeat(63_999);
+        for (int index = 0; index < 3; index++) {
+            String callId = "preview-" + index;
+            bridge.onEvent(new ToolCallStartEvent(REASON_ID, callId, tool));
+            bridge.onEvent(new ToolResultStartEvent(ACT_ID, callId, tool));
+            bridge.onEvent(new ToolResultTextDeltaEvent(ACT_ID, callId, tool, belowLimit));
+            if (index > 0) {
+                bridge.onEvent(new ToolResultTextDeltaEvent(ACT_ID, callId, tool, index == 1 ? "据" : "据尾"));
+            }
+            bridge.onEvent(new ToolResultEndEvent(ACT_ID, callId, tool, ToolResultState.SUCCESS));
+        }
+        bridge.onComplete();
+
+        assertThat(capturedBlocks()).extracting(AgentBlock::getResult)
+                .containsExactly(belowLimit, belowLimit + "据", belowLimit + "据");
+        assertThat(capturedToolEvents()).filteredOn(event -> "done".equals(event.status()))
+                .extracting(AgentToolProgress::result)
+                .containsExactly(belowLimit, belowLimit + "据", belowLimit + "据");
+    }
+
     /**
      * SSE 终态帧与落库同源
      */

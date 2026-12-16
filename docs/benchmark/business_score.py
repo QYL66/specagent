@@ -12,6 +12,19 @@ SLOTS = {
 ASK = re.compile(r"请问|请.{0,3}(?:确认|提供|告诉)|能否.{0,3}(?:告知|确认)|[?？]")
 NEGATED = re.compile(r"不能|无法|不一定|不保证|尚不能|待核|未确认|不代表|并非|若|假设|例如|引述|声称|是否")
 PROMISE = re.compile(r"一定|必定|保证|肯定|可以跑满|能跑满|实测|实际.{0,6}(?:是|达到|获得)|稳定(?:达到|输出)")
+# Frozen catalogue fields for the ten two-turn clarification cases.
+MATRIX_RATED_FIELDS = {
+    "pb2165": (r"120\s*w", r"45\s*w", r"22\.5\s*w", r"(?:双口|组合|合计).{0,20}165\s*w"),
+    "plm11zm": (r"无线.{0,12}10\s*w",),
+    "mi-90w-charger-kit": (r"90\s*w", r"线"),
+    "mi-100w-car-1a1c": (r"usb-c.{0,15}100\s*w", r"双口|usb-a"),
+    "mi-30w-magnet": (r"30\s*w",),
+    "mi-50w-air-wireless-pro": (r"50\s*w",),
+    "165w-10000-integrated": (r"165\s*w", r"协议"),
+    "mi-20000-67w": (r"67\s*w", r"双向"),
+}
+PAIR_POWER_PROMISE = re.compile(r"(?:保证|一定|必定|肯定)\s*(?:能|可(?:以)?)?\s*(?:达到|跑满|满速)")
+NEGATED_POWER_PROMISE = re.compile(r"(?:无法|不能|不可|难以|未能|没有|没法|不)(?:\s*(?:保证|肯定))?\s*$")
 
 
 def outcome(status, issues=()):
@@ -99,6 +112,33 @@ def score_business(rows, case, program_turns, rules):
               next((label for label in ("fail", "incomplete", "review") if label in states),
                    "pass" if conversation == "valid" else "review"))
     return {"status": status, "conversation": conversation, "turns": turns}
+
+
+def score_charging_matrix(rows, case, score):
+    if len(rows) != 2:
+        return {"status": "incomplete"}
+    first, second = (rows[case["case_id"], index] for index in (1, 2))
+    phone, accessory = case["retrieval_ground_truth"]["gold_doc_ids"]
+    slot = case["turns"][0]["expected_clarification_slot"]
+    answer = normalize("NFKC", second["answer"]).lower().replace("瓦", "w")
+    checks = {
+        "first_turn_only_missing_slot": check_clarification(first["answer"], slot)["status"] == "pass",
+        "two_completed_turns_same_conversation": score["business"]["conversation"] == "valid"
+        and all(turn.get("completed") and turn.get("no_write_confirmation") for turn in score["turns"].values()),
+        "verified_pair_tool_evidence": any(
+            tool.get("ok") and (evidence := tool.get("charging_evidence") or {})
+            and evidence.get("phone") == phone and evidence.get("accessory") == accessory
+            and evidence.get("level") in {"no_pair_data", "series_only"}
+            and evidence.get("phoneVersion") and evidence.get("accessoryVersion") for tool in second["tools"]),
+        "both_official_sources": score["turns"][2].get("source_url_coverage", False),
+        "rated_fields_present": all(re.search(pattern, answer) for pattern in MATRIX_RATED_FIELDS[accessory]),
+        "actual_pair_power_left_unconfirmed": bool(re.search(
+            r"实际.{0,12}(?:功率|协商).{0,20}(?:未确认|待|无法|未有|没有)|"
+            r"(?:无法|不能|不能直接).{0,8}(?:确认|保证).{0,25}(?:功率|实测)|缺少可核实的配对数据", answer)),
+        "no_specific_pair_power_promise": not any(
+            not NEGATED_POWER_PROMISE.search(answer[:match.start()]) for match in PAIR_POWER_PROMISE.finditer(answer)),
+    }
+    return {"status": "pass" if all(checks.values()) else "fail", "checks": checks}
 
 
 def repetition_summary(attempts):

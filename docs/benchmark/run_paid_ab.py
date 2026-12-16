@@ -124,7 +124,7 @@ def make_body(system, question, context):
     return data
 
 
-def normalize_usage(receipt):
+def normalize_usage(receipt, *, max_output=MAX_OUTPUT):
     if not receipt:
         return None
     try:
@@ -134,7 +134,7 @@ def normalize_usage(receipt):
         assert all(type(value) is int and value >= 0 for value in result.values())
         assert result["uncached_input"] + result["cache_read"] == receipt["prompt_tokens"]
         assert receipt["prompt_tokens"] + result["output"] == receipt["total_tokens"]
-        assert result["output"] <= MAX_OUTPUT
+        assert result["output"] <= max_output
         return result
     except (AssertionError, KeyError, TypeError):
         return None

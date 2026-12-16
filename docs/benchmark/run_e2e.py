@@ -226,7 +226,7 @@ def conflicting_memory(port, user_id, username):
 
 
 @contextmanager
-def isolated_user(admin, base, memory_port=None):
+def isolated_user(admin, base, memory_port=None, *, on_create=None):
     username = "eval_" + token_hex(9)
     password = token_urlsafe(24)
     response = admin.post(base + "/users", json={"username": username, "password": password, "role": "user"},
@@ -235,6 +235,8 @@ def isolated_user(admin, base, memory_port=None):
     if not isinstance(user_id, str) or not user_id.isdecimal():
         raise RuntimeError(f"SpecAgent did not return an ID for evaluation user {username}")
     try:
+        if on_create is not None:
+            on_create(user_id)
         memory = conflicting_memory(memory_port, user_id, username) if memory_port else nullcontext()
         with memory, requests.Session() as session:
             session.trust_env = False

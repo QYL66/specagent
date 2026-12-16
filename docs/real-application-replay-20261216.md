@@ -58,3 +58,26 @@
 四批补测新增 2,084 次有完整回执的真实模型调用，共 ¥3.37851078。连同此前已核对的 ¥0.58474264，累计 **¥3.96325342**，预算上限 ¥30。固定对照和定向复测均计入累计。
 
 [公开验收汇总](release-verification-20261216.json)。详细实测结果按相应报告的章节列出。
+
+## 复跑入口
+
+[replay_acceptance.py](benchmark/replay_acceptance.py) 默认生成计划。完整计划包含保留集 14 题各三次、Skill × 记忆四组各 30 次正式咨询和一个中性探针、100,000 字符窗口的三类长会话，以及 16,000 字符窗口的同题八轮裁剪对照。各窗口场景使用独立账号顺序运行，分别记录用量。脚本以仓库公开商品目录和政策文档重新建库，知识场景使用 PostgreSQL 关键词索引。这一入口覆盖应用层的四组实验，独立向量检索对照仍由[检索评测](eval-report.md)复跑。
+
+需要 Python 3.10+、JDK 17、Maven、Docker Compose。先构建应用和 MCP，再运行无密钥计划与冒烟。以下为 PowerShell 示例。
+
+```powershell
+mvn -B -DskipTests package
+python -m pip install requests 'psycopg[binary]'
+python docs/benchmark/replay_acceptance.py --out "$env:TEMP/specagent-replay-plan"
+python docs/benchmark/replay_acceptance.py --mode smoke --out "$env:TEMP/specagent-replay-smoke"
+```
+
+启动前释放日常工作台的服务端口。脚本为每次运行创建随机 Docker 项目、凭据和测试账号，退出时清除其容器与数据卷。默认中间件端口沿用仓库 Compose，应用和 MCP 端口可通过 `--app-port`、`--mcp-port` 指定。运行前检查冲突，遇到已占用端口会退出。模拟模式贯通应用与隔离服务，评分字段留空，费用为零。
+
+如需真实模型，在当前进程提供 `DEEPSEEK_API_KEY`，并显式设定累计预算。支持原计划全跑，也可按 `--suite`、`--case-limit`、`--repeats` 和 `--window-turns` 缩小范围。预算会计入 `--spent-cny`，调用前按高峰上限预留，收到完整回执后释放差额。累计上限不能超过 ¥30。以下示例仅运行一次小矩阵，根据实际已花费用设置 `--spent-cny`。[DeepSeek 官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+
+```powershell
+python docs/benchmark/replay_acceptance.py --mode paid --suite matrix --case-limit 1 --repeats 1 --budget-cny 5 --out "$env:TEMP/specagent-replay-paid"
+```
+
+输出目录须新建在仓库外。默认只保存 `plan.json` 和 `summary.json`，包括运行设置、测试进度、评分状态、延迟、摘要代数与分组费用。`--capture` 可以额外保留本次合成问答的逐回合结果，供本地人工复核。自动评分里的 `review` 仍需人工判分。正式窗口没触发摘要时，摘要列表为空。临时服务和应用日志随运行清理。

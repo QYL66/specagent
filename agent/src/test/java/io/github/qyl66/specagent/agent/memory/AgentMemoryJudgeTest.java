@@ -44,6 +44,7 @@ import reactor.core.publisher.Flux;
 
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -65,7 +66,8 @@ import static org.mockito.Mockito.when;
 class AgentMemoryJudgeTest {
 
     private static final AgentMessageDO REQUEST = AgentMessageDO.builder().id("1900000000000000030").conversationId("c-1")
-            .userId("u-1").role("user").content("我一直戴眼镜，记住").createTime(Timestamp.valueOf("2026-10-21 10:54:30.123")).build();
+            .userId("u-1").role("user").content("我一直戴眼镜，记住")
+            .createTime(Timestamp.from(Instant.parse("2026-10-21T02:54:30.123Z"))).build();
     private static final String EMPTY = "{\"decisions\":[],\"explanation\":\"这条发言没有需要长期记住的内容\"}";
 
     private Model model;
@@ -93,7 +95,7 @@ class AgentMemoryJudgeTest {
         answer(EMPTY);
         memoryProperties.setContextWindowChars(20_000);
         AgentMemoryItem existing = new AgentMemoryItem("2112739267528200192", "用户常驻杭州", "2112739257621254144",
-                Timestamp.valueOf("2026-10-21 10:54:26.471"));
+                Timestamp.from(Instant.parse("2026-10-21T02:54:26.471Z")));
         AgentMemoryItem legacy = new AgentMemoryItem("2112000000000000001", "用户是工程师", null, null);
 
         judge.judgeFlush(List.of(existing, legacy), REQUEST, List.of(

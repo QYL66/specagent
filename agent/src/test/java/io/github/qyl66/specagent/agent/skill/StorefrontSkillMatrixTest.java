@@ -162,6 +162,18 @@ class StorefrontSkillMatrixTest {
     }
 
     @Test
+    void distinguishesAccessoryOutputFromBatteryChargePercentage() {
+        String accessory = "我拿小米90W套装就能一直充到90吗？";
+        assertThat(StorefrontAnswerPolicy.detect(List.of(accessory))).isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("红米K80普通款。", accessory)))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("电池为什么只能充到90%？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("这台手机电池建议充到90吗？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+    }
+
+    @Test
     void distinguishesConversationRecapFromANewPairLookup() {
         String preceding = "红米 K90 Pro Max 配 PB2165，能跑多少瓦？";
         assertThat(StorefrontAnswerPolicy.detect(List.of("只回顾这次会话，后来更正的当前设备是哪款？"

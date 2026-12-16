@@ -38,6 +38,11 @@ public enum StorefrontAnswerPolicy {
     private static final Pattern HAZARD = Pattern.compile("(?:又|明显|异常|严重|很)?(?:发烫|过热|异常发热|烫手)|鼓包|焦味|冒烟");
     private static final Pattern NEGATIVE_HAZARD = Pattern.compile("(?:没有|并无|无|不)(?:明显|异常)?(?:发热|发烫|过热|烫手|鼓包|焦味|冒烟)");
     private static final Pattern PAIR = Pattern.compile("兼容|搭配|适配|实测|协商|配.{0,18}(?:充|能|跑|满|功率)|用.{0,16}(?:能|给|跑|满)|能(?:否|不能|跑|到|满)|跑.{0,4}(?:瓦|w|满|速)|满速|给.{0,16}充", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OUTPUT_TARGET = Pattern.compile(
+            "充(?:电)?到\\s*(?:\\d+(?:\\.\\d+)?\\s*(?:w(?![a-z])|瓦|(?=吗|么|[？?]|$))|多少\\s*(?:w(?![a-z])|瓦))",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern POWER_ACCESSORY = Pattern.compile(
+            "充电宝|充电器|车充|无线充|适配器|\\d+\\s*(?:w|瓦)\\s*套装", Pattern.CASE_INSENSITIVE);
     private static final Pattern CONVERSATION_RECAP = Pattern.compile(
             "^\\s*(?:请\\s*)?(?:只|仅)(?:回顾|总结|根据|基于)(?:本次|这次|当前|本轮|这段|这一轮)(?:会话|对话|聊天|交流)");
     private static final Pattern FRESH_LOOKUP = Pattern.compile("(?:重新|另行|现在|再帮我|再|顺便).{0,5}(?:查|核对|核验|实测)");
@@ -76,7 +81,8 @@ public enum StorefrontAnswerPolicy {
     }
 
     private static boolean pairing(String value) {
-        return CHARGING.matcher(value).find() && PAIR.matcher(value).find();
+        return CHARGING.matcher(value).find() && (PAIR.matcher(value).find()
+                || OUTPUT_TARGET.matcher(value).find() && POWER_ACCESSORY.matcher(value).find());
     }
 
     public static boolean isConversationRecap(String text) {

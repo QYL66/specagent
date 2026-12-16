@@ -81,6 +81,21 @@ class StoreSourcesHttpTest {
                 .isEqualTo("请确认本次要核对的充电配件具体型号。");
         assertThat(catalogue.compatibilityForTurns(List.of("红米Turbo 5 配 20000 自带线 167 瓦的充电宝")).text())
                 .isEqualTo("请确认本次要核对的充电配件具体型号。");
+        var carCharger = catalogue.compatibilityForTurns(List.of("车充型号是小米1A1C 100W。",
+                "米17普通款用个车充，能跑100W吗？"));
+        assertThat(carCharger.chargingEvidence()).containsEntry("phone", "xiaomi-17")
+                .containsEntry("accessory", "mi-100w-car-1a1c").containsEntry("level", "no_pair_data");
+        assertThat(carCharger.sources()).hasSize(2);
+        var ultra = catalogue.compatibilityForTurns(List.of("是小米30W磁吸无线充。",
+                "17U配手里那个磁吸无线充可以满多少？"));
+        assertThat(ultra.chargingEvidence()).containsEntry("phone", "xiaomi-17-ultra")
+                .containsEntry("accessory", "mi-30w-magnet").containsEntry("level", "no_pair_data");
+        assertThat(catalogue.compatibilityForTurns(List.of("117U配小米30W磁吸无线充")).text())
+                .isEqualTo("请确认本次要核对的手机具体型号。");
+        assertThat(catalogue.compatibilityForTurns(List.of("小米17用100W车充")).text())
+                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+        assertThat(catalogue.compatibilityForTurns(List.of("红米K80普通款。", "小米90W套装一直充到90吗？")).text())
+                .isEqualTo("请确认本次要核对的充电配件具体型号。");
     }
 
     @Test

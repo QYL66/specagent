@@ -150,7 +150,7 @@ public class AgentContextCompactor {
                 .build();
     }
 
-    private static boolean isSummary(Msg msg) {
+    static boolean isSummary(Msg msg) {
         return SUMMARY_NAME.equals(msg.getName());
     }
 

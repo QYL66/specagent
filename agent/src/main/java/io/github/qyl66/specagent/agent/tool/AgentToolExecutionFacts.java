@@ -19,6 +19,7 @@
 
 package io.github.qyl66.specagent.agent.tool;
 
+import io.github.qyl66.specagent.agent.dto.AgentSource;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import lombok.extern.slf4j.Slf4j;
@@ -68,6 +69,7 @@ public final class AgentToolExecutionFacts {
     private final AtomicInteger callIndexSeq = new AtomicInteger();
     private final List<ToolBatchFact> batches = new CopyOnWriteArrayList<>();
     private final AtomicReference<ToolBatchFact> openBatch = new AtomicReference<>();
+    private final Map<StorefrontAnswerPolicy, String> guardedStoreAnswers = new ConcurrentHashMap<>();
 
     /**
      * 0 表示未写入：中断时刻取自服务端 epoch millis，不可能落在 1970
@@ -190,6 +192,26 @@ public final class AgentToolExecutionFacts {
         }
     }
 
+    public void recordSources(String toolCallId, List<AgentSource> sources) {
+        if (toolCallId != null && !toolCallId.isBlank() && !sources.isEmpty()) {
+            factOf(toolCallId).sources.compareAndSet(null, sources);
+        }
+    }
+
+    public void recordGuardedStoreAnswer(StorefrontAnswerPolicy policy, String answer) {
+        guardedStoreAnswers.put(policy, answer);
+    }
+
+    public void recordCatalogueEvidence(String toolCallId, Map<String, String> evidence) {
+        if (toolCallId != null && !toolCallId.isBlank() && !evidence.isEmpty()) {
+            factOf(toolCallId).catalogueEvidence.compareAndSet(null, Map.copyOf(evidence));
+        }
+    }
+
+    public String guardedStoreAnswer(StorefrontAnswerPolicy policy) {
+        return guardedStoreAnswers.get(policy);
+    }
+
     /**
      * 断在半路的工具收在中断时刻，没有中断时刻才退回当前时刻
      * 与 markEnded 分开是因为终点来源不同：正常终止取此刻，提前收口取全局那个终点
@@ -279,6 +301,8 @@ public final class AgentToolExecutionFacts {
         private final AtomicLong startedAt = new AtomicLong();
         private final AtomicLong endedAt = new AtomicLong();
         private final AtomicReference<ToolResultBlock> result = new AtomicReference<>();
+        private final AtomicReference<List<AgentSource>> sources = new AtomicReference<>();
+        private final AtomicReference<Map<String, String>> catalogueEvidence = new AtomicReference<>();
         private final AtomicReference<String> shortCircuitReason = new AtomicReference<>();
         private final AtomicReference<String> shortCircuitDetail = new AtomicReference<>();
 
@@ -310,6 +334,14 @@ public final class AgentToolExecutionFacts {
             long start = startedAt.get();
             long end = endedAt.get();
             return start == 0L || end == 0L ? null : end - start;
+        }
+
+        public List<AgentSource> sources() {
+            return sources.get();
+        }
+
+        public Map<String, String> catalogueEvidence() {
+            return catalogueEvidence.get();
         }
 
         /**

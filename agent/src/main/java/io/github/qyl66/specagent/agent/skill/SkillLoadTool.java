@@ -19,6 +19,7 @@
 
 package io.github.qyl66.specagent.agent.skill;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.core.util.StrUtil;
 import io.github.qyl66.specagent.agent.trace.AgentToolBodyTracer;
 import io.github.qyl66.specagent.rag.core.skill.AgentSkill;
@@ -52,6 +53,7 @@ public class SkillLoadTool implements AgentTool {
      */
     public static final String LOADED_SKILL_METADATA_KEY = "ragent_loaded_skill";
 
+    public static final String LOADED_SKILL_SHA256_METADATA_KEY = "specagent.skillBodySha256";
     private static final String SKILL_CODE_PARAM = "skill_code";
 
     private static final String DESCRIPTION_HEADER = """
@@ -126,10 +128,11 @@ public class SkillLoadTool implements AgentTool {
     }
 
     private ToolResultBlock success(String toolCallId, AgentSkill skill) {
-        String text = "已加载技能「" + skill.name() + "」。以下是这类任务的处理手册，接下来按它执行：\n\n"
-                + StrUtil.emptyIfNull(skill.content());
+        String body = StrUtil.emptyIfNull(skill.content());
+        String text = "已加载技能「" + skill.name() + "」。以下是这类任务的处理手册，接下来按它执行：\n\n" + body;
         return block(toolCallId, text,
-                Map.of(LOADED_SKILL_METADATA_KEY, skill.skillCode()), ToolResultState.SUCCESS);
+                Map.of(LOADED_SKILL_METADATA_KEY, skill.skillCode(),
+                        LOADED_SKILL_SHA256_METADATA_KEY, DigestUtil.sha256Hex(body)), ToolResultState.SUCCESS);
     }
 
     private ToolResultBlock failure(String toolCallId, String text) {

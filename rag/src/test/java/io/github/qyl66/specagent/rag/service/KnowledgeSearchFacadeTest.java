@@ -21,6 +21,7 @@ package io.github.qyl66.specagent.rag.service;
 
 import io.github.qyl66.specagent.rag.config.OrchestrationMode;
 import io.github.qyl66.specagent.framework.convention.ChatMessage;
+import io.github.qyl66.specagent.framework.convention.ChatRequest;
 import io.github.qyl66.specagent.infra.chat.LLMService;
 import io.github.qyl66.specagent.rag.config.RAGConfigProperties;
 import io.github.qyl66.specagent.rag.core.guidance.GuidanceDecision;
@@ -37,7 +38,13 @@ import io.github.qyl66.specagent.rag.core.source.CitationContextEnricher;
 import io.github.qyl66.specagent.rag.dto.RetrievalContext;
 import io.github.qyl66.specagent.rag.dto.SubQuestionIntent;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.test.context.support.TestPropertySourceUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
@@ -51,6 +58,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,6 +80,22 @@ class KnowledgeSearchFacadeTest {
     private final RetrievalEngine retrievalEngine = mock(RetrievalEngine.class);
     private final RAGPromptService promptService = mock(RAGPromptService.class);
     private final LLMService llmService = mock(LLMService.class);
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void bindsTheEvidencePreviewSwitchFromSpringConfiguration(boolean enabled) {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            if (enabled) {
+                TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
+                        "rag.agent-knowledge.evidence-preview-enabled=true");
+            }
+            context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            context.registerBean(KnowledgeSearchFacade.class, () -> facade(false));
+            context.refresh();
+            var search = context.getBean(KnowledgeSearchFacade.class);
+            assertEquals(enabled, ReflectionTestUtils.getField(search, "evidencePreviewEnabled"));
+        }
+    }
 
     /**
      * 引用开关开着也不能漏：门面这条路不装配来源，锚点只能被抹掉不能被翻译成编号
@@ -174,6 +198,43 @@ class KnowledgeSearchFacadeTest {
         verify(promptService, never()).buildStructuredMessages(
                 any(PromptContext.class), anyList(), anyString(), anyList(), anyBoolean());
         verify(llmService, never()).chat(any());
+    }
+
+    @Test
+    void comparesSameRetrievedDocumentsWithAndWithoutInnerAnswerSynthesis() {
+        KnowledgeSearchFacade facade = facade(false);
+        stubRetrievalHit();
+        String selected = """
+                <content data-ragent-doc-id="internal-current">
+                <doc_name>合成快充 2026-05-02</doc_name>
+                X-Pro 的组合标称 199 W；X Pro 只核实过特定接口，实际功率待核实。
+                https://www.mi.com/demo/specs?private_fixture=strip
+                </content>
+                <content data-ragent-doc-id="internal-other">
+                <doc_name>合成快充 2026-05-01</doc_name>
+                普通款不能代替 Pro。%s
+                https://private.example.test/hidden?token=fixture
+                </content>
+                """.formatted("长".repeat(1800));
+        when(retrievalEngine.retrieve(anyList())).thenReturn(RetrievalContext.builder().kbContext(selected).build());
+        when(llmService.chat(any())).thenReturn("只返回了合成数值。");
+        assertEquals("只返回了合成数值。", facade.search(QUESTION));
+        assertTrue(capturePromptContext().getKbContext().contains("实际功率待核实"));
+        ArgumentCaptor<ChatRequest> request = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(llmService).chat(request.capture());
+        assertEquals(ChatMessage.Role.SYSTEM, request.getValue().getMessages().get(0).getRole());
+        assertTrue(request.getValue().getMessages().get(0).getContent().contains("项目演示数据没有官方政策"));
+
+        ReflectionTestUtils.setField(facade, "evidencePreviewEnabled", true);
+        String evidence = facade.search(QUESTION);
+        assertTrue(evidence.contains("2026-05-02") && evidence.contains("2026-05-01"));
+        assertTrue(evidence.contains("实际功率待核实") && evidence.contains("不能代替 Pro"));
+        assertTrue(evidence.contains("故障项目需向官方核验"));
+        assertTrue(evidence.contains("https://www.mi.com/demo/specs") && evidence.contains("[片段已截断]"));
+        assertFalse(evidence.contains("internal-current") || evidence.contains("internal-other"));
+        assertFalse(evidence.contains("private_fixture") || evidence.contains("private.example.test"));
+        verify(retrievalEngine, times(2)).retrieve(anyList());
+        verify(llmService, times(1)).chat(any());
     }
 
     private KnowledgeSearchFacade facade(boolean citationEnabled) {

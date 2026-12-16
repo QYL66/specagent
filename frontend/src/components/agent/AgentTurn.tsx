@@ -3,6 +3,7 @@ import * as React from "react";
 import { AgentMarkdownRenderer } from "@/components/agent/AgentMarkdownRenderer";
 import {
   buildTimelineRows,
+  collectAgentSources,
   formatDuration,
   type TraceChannel,
   type TraceRow
@@ -100,6 +101,7 @@ interface AgentTurnItemProps {
 /** 一轮用户↔助手收进一张卡：轮次头 + 各通道轨迹行 示波器时间轴在卡内贯穿 */
 export function AgentTurnItem({ turn, note }: AgentTurnItemProps) {
   const rows = buildTimelineRows(turn);
+  const sources = collectAgentSources(turn);
   const headTs = rows[0]?.ts || "";
   const streaming = turn.assistants.some((assistant) => assistant.status === "streaming");
   // 流式中不显示总耗时 收尾实测或回放差值就绪后才亮
@@ -120,6 +122,21 @@ export function AgentTurnItem({ turn, note }: AgentTurnItemProps) {
       {rows.map((row, i) => (
         <TraceRowItem key={row.key} row={row} showTs={i > 0} />
       ))}
+      {sources.length > 0 ? (
+        <section className="agent-sources" aria-label="官方资料">
+          <span>官方资料</span>
+          <ul>
+            {sources.map((source) => (
+              <li key={source.url}>
+                <a href={source.url} target="_blank" rel="noreferrer">
+                  {source.title}
+                </a>
+                {source.checkedOn ? <span> 核对于 {source.checkedOn}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </section>
   );
 }

@@ -6,11 +6,23 @@ $DockerExe = $env:STORE_AGENT_DOCKER_EXE
 if (-not $DockerExe) {
     $dockerCommand = Get-Command docker.exe -ErrorAction SilentlyContinue
     $DockerExe = if ($dockerCommand) { $dockerCommand.Source } else {
-        'D:\To_Code\DockerDesktop\resources\bin\docker.exe'
+        Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'
     }
 }
 $EnvFile = Join-Path $SetupDir '.env.local'
 $ComposeOptions = @('--env-file', $EnvFile, '-f', (Join-Path $SetupDir 'compose.yaml'))
+
+function Set-StoreCatalogReviewTarget([string]$Project, [string]$ReviewEnvFile, [string]$EvidenceDirectory) {
+    if (-not $Project -and -not $ReviewEnvFile -and -not $EvidenceDirectory) { return }
+    if ($Project -notmatch '^specagent-[a-z0-9-]+-review-[a-z0-9-]+$' -or
+        -not $ReviewEnvFile -or -not (Test-Path -LiteralPath $ReviewEnvFile -PathType Leaf) -or
+        -not $EvidenceDirectory) {
+        throw 'Review imports require a dedicated Compose project, an existing env file, and an evidence directory.'
+    }
+    $script:EnvFile = (Resolve-Path -LiteralPath $ReviewEnvFile).Path
+    $script:LogsDir = [IO.Path]::GetFullPath($EvidenceDirectory)
+    $script:ComposeOptions = @('-p', $Project, '--env-file', $script:EnvFile, '-f', (Join-Path $SetupDir 'compose.yaml'))
+}
 
 function Test-LocalPort([int]$Port) {
     $client = New-Object System.Net.Sockets.TcpClient

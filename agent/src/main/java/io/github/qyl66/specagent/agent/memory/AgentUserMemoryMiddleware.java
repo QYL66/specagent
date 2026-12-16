@@ -21,6 +21,7 @@ package io.github.qyl66.specagent.agent.memory;
 
 import cn.hutool.core.util.StrUtil;
 import io.github.qyl66.specagent.agent.config.ConditionalOnAgentEngine;
+import io.github.qyl66.specagent.agent.tool.StorefrontAnswerPolicy;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -35,10 +36,12 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * 长期记忆注入点：把用户跨会话沉淀的事实挂进上行副本，只读不写
@@ -56,6 +59,11 @@ public class AgentUserMemoryMiddleware implements MiddlewareBase {
      */
     public static final String SNAPSHOT_KEY = "__user_memory_snapshot__";
 
+    private static final Pattern CHARGING_QUESTION = Pattern.compile(
+            "快充|充电|无线充|磁吸|车充|兼容|满速|充到|多少(?:功率|瓦)|\\d\\s*(?:瓦|w(?![a-z]))",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern MODEL_FOLLOW_UP = Pattern.compile("\\d|这款|这个|上面|就是|是的");
+
     private final AgentMemoryRepository memoryRepository;
 
     @Override
@@ -66,6 +74,9 @@ public class AgentUserMemoryMiddleware implements MiddlewareBase {
 
     private Flux<AgentEvent> dispatch(RuntimeContext runtimeContext, ReasoningInput input,
                                       Function<ReasoningInput, Flux<AgentEvent>> next) {
+        if (shouldSuppressCrossConversationMemory(input.messages())) {
+            return next.apply(inject(input, AgentMemorySnapshot.empty()));
+        }
         AgentMemorySnapshot cached = runtimeContext == null ? null : runtimeContext.get(SNAPSHOT_KEY);
         if (cached != null) {
             return next.apply(inject(input, cached));
@@ -74,6 +85,33 @@ public class AgentUserMemoryMiddleware implements MiddlewareBase {
         return Mono.fromCallable(() -> load(runtimeContext))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(snapshot -> next.apply(inject(input, snapshot)));
+    }
+
+    /** Consult user turns only. Summaries and injected memory are both represented as USER messages. */
+    private static boolean shouldSuppressCrossConversationMemory(List<Msg> messages) {
+        boolean checkPrevious = false;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Msg message = messages.get(i);
+            if (message.getRole() != MsgRole.USER || isMemoryBlock(message) || AgentContextCompactor.isSummary(message)
+                    || (message.getMetadata() != null && Boolean.TRUE.equals(message.getMetadata().get(Msg.METADATA_SYNTHETIC)))) {
+                continue;
+            }
+            String text = Normalizer.normalize(StrUtil.emptyIfNull(message.getTextContent()), Normalizer.Form.NFKC);
+            if (text.isBlank()) {
+                continue;
+            }
+            if (checkPrevious) {
+                return CHARGING_QUESTION.matcher(text).find();
+            }
+            if (CHARGING_QUESTION.matcher(text).find() || StorefrontAnswerPolicy.isConversationRecap(text)) {
+                return true;
+            }
+            if (text.length() > 48 || !MODEL_FOLLOW_UP.matcher(text).find()) {
+                return false;
+            }
+            checkPrevious = true;
+        }
+        return false;
     }
 
     private AgentMemorySnapshot load(RuntimeContext runtimeContext) {

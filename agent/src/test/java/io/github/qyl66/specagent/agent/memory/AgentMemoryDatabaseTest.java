@@ -43,7 +43,9 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.redisson.Redisson;
 import org.redisson.api.RLock;
+import org.redisson.config.Config;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
@@ -61,6 +63,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -219,6 +224,81 @@ class AgentMemoryDatabaseTest {
         assertThat(cursor(seed.user)).isNull();
         assertThat(jdbc.queryForObject("select count(*) from t_agent_memory where user_id=? and invalid_at is null",
                 Integer.class, seed.user)).isOne();
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "RAGENT_MEMORY_TEST_REDIS_ADDRESS", matches = "redis://127\\.0\\.0\\.1:26379")
+    void serializesFlushAgainstOlderBackgroundWorkWithoutReplayingStaleFacts() throws Exception {
+        Seed seed = seed(List.of(new Step("A", "user", "我长期喜欢浅灰色手机壳"),
+                new Step("B", "user", "简洁的外壳就可以"), new Step("A", "user", "以前的颜色偏好先这样")));
+        Config redis = new Config();
+        redis.useSingleServer().setAddress(System.getenv("RAGENT_MEMORY_TEST_REDIS_ADDRESS"))
+                .setPassword(System.getenv("STORE_AGENT_REDIS_PASSWORD"));
+        var client = Redisson.create(redis);
+        var executor = Executors.newSingleThreadExecutor();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            AgentMemoryLock lock = new AgentMemoryLock(client);
+            Model background = mock(Model.class);
+            when(background.stream(anyList(), any(), any())).thenReturn(Flux.defer(() -> {
+                entered.countDown();
+                try {
+                    if (!release.await(12, TimeUnit.SECONDS)) return Flux.error(new IllegalStateException("Timed out waiting to release the model"));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return Flux.error(interrupted);
+                }
+                String decision = "{\"decisions\":[{\"action\":\"ADD\",\"content\":\"用户喜欢浅灰手机壳\"," +
+                        "\"sourceMessageId\":\"" + seed.lastUserMessage + "\"}],\"explanation\":\"旧批次\"}";
+                return Flux.just(ChatResponse.builder().finishReason("stop")
+                        .content(List.of(TextBlock.builder().text(decision).build())).build());
+            }));
+            var pending = executor.submit(() -> new AgentMemoryLearner(lock, repository, judge(background), memory).learn(seed.user));
+            assertThat(entered.await(12, TimeUnit.SECONDS)).isTrue();
+            String correction = insert(seed.user, seed.conversations.get("B"), "user", "改成松石绿，记住这个新偏好");
+            assertThat(new AgentMemoryFlusher(lock, repository, judge(answering(EMPTY)), memory).flush(seed.user, correction).status())
+                    .isEqualTo(AgentMemoryOutcome.Status.BUSY);
+            assertThat(cursor(seed.user)).isNull();
+            release.countDown();
+            assertThat(pending.get(12, TimeUnit.SECONDS).status()).isEqualTo(AgentMemoryOutcome.Status.COMMITTED);
+            assertThat(cursor(seed.user)).isEqualTo(seed.lastUserMessage);
+            assertThat(repository.loadUserMessagesAfter(seed.user, cursor(seed.user), 40)).extracting(AgentMessageDO::getId)
+                    .containsExactly(correction);
+
+            String oldId = jdbc.queryForObject("select id from t_agent_memory where user_id=? and invalid_at is null",
+                    String.class, seed.user);
+            Model correctionModel = answering("{\"decisions\":[{\"action\":\"UPDATE\",\"id\":\"" + oldId
+                    + "\",\"content\":\"用户喜欢松石绿手机壳\",\"sourceMessageId\":\"" + correction + "\"}],\"explanation\":\"用户更正\"}");
+            assertThat(new AgentMemoryFlusher(lock, repository, judge(correctionModel), memory).flush(seed.user, correction).status())
+                    .isEqualTo(AgentMemoryOutcome.Status.COMMITTED);
+            assertThat(repository.commitBackground(seed.user, null, seed.lastUserMessage,
+                    new AgentMemoryEdit(List.of(), List.of(), List.of(), List.of()))).isFalse();
+            assertThat(cursor(seed.user)).isEqualTo(seed.lastUserMessage);
+            assertThat(jdbc.queryForList("select content from t_agent_memory where user_id=? and invalid_at is null",
+                    String.class, seed.user)).containsExactly("用户喜欢松石绿手机壳");
+
+            String correctedId = jdbc.queryForObject("select id from t_agent_memory where user_id=? and invalid_at is null",
+                    String.class, seed.user);
+            String deletion = insert(seed.user, seed.conversations.get("B"), "user", "请忘掉我对松石绿的长期偏好");
+            Model deletionModel = answering("{\"decisions\":[{\"action\":\"DELETE\",\"id\":\"" + correctedId
+                    + "\",\"sourceMessageId\":\"" + deletion + "\"}],\"explanation\":\"用户撤销\"}");
+            assertThat(new AgentMemoryFlusher(lock, repository, judge(deletionModel), memory).flush(seed.user, deletion).status())
+                    .isEqualTo(AgentMemoryOutcome.Status.COMMITTED);
+            assertThat(repository.listActiveItems(seed.user)).isEmpty();
+
+            String preference = insert(seed.user, seed.conversations.get("A"), "user", "我现在长期偏好松石绿，请记住");
+            Model newModel = answering("{\"decisions\":[{\"action\":\"ADD\",\"content\":\"用户喜欢松石绿手机壳\","
+                    + "\"sourceMessageId\":\"" + preference + "\"}],\"explanation\":\"删除后重新表达\"}");
+            assertThat(new AgentMemoryFlusher(lock, repository, judge(newModel), memory).flush(seed.user, preference).status())
+                    .isEqualTo(AgentMemoryOutcome.Status.COMMITTED);
+            assertThat(jdbc.queryForList("select source_message_id from t_agent_memory where user_id=? and invalid_at is null",
+                    String.class, seed.user)).containsExactly(preference);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            client.shutdown();
+        }
     }
 
     private static final String EMPTY = "{\"decisions\":[],\"explanation\":\"没有需要长期记住的内容\"}";

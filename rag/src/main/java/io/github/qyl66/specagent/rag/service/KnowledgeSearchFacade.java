@@ -36,8 +36,10 @@ import io.github.qyl66.specagent.rag.dto.RetrievalContext;
 import io.github.qyl66.specagent.rag.dto.SubQuestionIntent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -60,6 +62,9 @@ public class KnowledgeSearchFacade {
     private final CitationContextEnricher citationContextEnricher;
     private final RAGPromptService promptService;
     private final LLMService llmService;
+
+    @Value("${rag.agent-knowledge.evidence-preview-enabled:false}")
+    private boolean evidencePreviewEnabled;
 
     /**
      * 检索并合成答案，供主 Agent 的 search_knowledge 工具调用
@@ -84,14 +89,22 @@ public class KnowledgeSearchFacade {
 
         // 工具不渲染角标，但内部 docId 一定要抹掉，否则会随工具结果漏进主 Agent 的可见文本
         String kbContext = citationContextEnricher.stripDocIdAnchors(retrievalCtx.getKbContext());
+        if (evidencePreviewEnabled) {
+            return KnowledgeEvidencePreview.render(kbContext);
+        }
 
         PromptContext promptContext = PromptContext.builder()
                 .kbContext(kbContext)
                 .kbIntents(intentResolver.mergeKbIntents(subIntents))
                 .eligibleIntentIds(retrievalCtx.getEligibleIntentIds())
                 .build();
-        List<ChatMessage> messages = promptService.buildStructuredMessages(
-                promptContext, List.of(), rewriteResult.rewrittenQuestion(), rewriteResult.subQuestions(), false);
+        List<ChatMessage> messages = new ArrayList<>(promptService.buildStructuredMessages(
+                promptContext, List.of(), rewriteResult.rewrittenQuestion(), rewriteResult.subQuestions(), false));
+        if (!messages.isEmpty() && messages.get(0).getRole() == ChatMessage.Role.SYSTEM) {
+            messages.set(0, ChatMessage.system(messages.get(0).getContent() + "\n\n" + KnowledgeEvidencePreview.EVIDENCE_RULES));
+        } else {
+            messages.add(0, ChatMessage.system(KnowledgeEvidencePreview.EVIDENCE_RULES));
+        }
 
         return llmService.chat(ChatRequest.builder()
                 .messages(messages)

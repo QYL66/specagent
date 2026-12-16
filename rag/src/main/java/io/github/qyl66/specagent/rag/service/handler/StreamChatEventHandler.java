@@ -30,6 +30,7 @@ import io.github.qyl66.specagent.framework.context.UserContext;
 import io.github.qyl66.specagent.framework.convention.ChatMessage;
 import io.github.qyl66.specagent.framework.convention.GroundingChunk;
 import io.github.qyl66.specagent.framework.convention.SourceRef;
+import io.github.qyl66.specagent.framework.exception.RemoteException;
 import io.github.qyl66.specagent.framework.web.SseEmitterSender;
 import io.github.qyl66.specagent.framework.web.StreamTaskManager;
 import io.github.qyl66.specagent.infra.chat.StreamCallback;
@@ -40,12 +41,14 @@ import io.github.qyl66.specagent.rag.service.ConversationGroupService;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class StreamChatEventHandler implements StreamCallback {
 
     private static final String TYPE_THINK = "think";
     private static final String TYPE_RESPONSE = "response";
+    private static final Pattern EMPTY_CODE_FENCE = Pattern.compile("(?:`{3,}|~{3,})(?:[a-zA-Z][\\w+-]*)?(?:\\s*(?:`{3,}|~{3,}))?");
 
     private final int messageChunkSize;
     private final SseEmitterSender sender;
@@ -217,10 +220,15 @@ public class StreamChatEventHandler implements StreamCallback {
         if (taskManager.isCancelled(taskId)) {
             return;
         }
+        String content = answer.toString();
+        if (content.isBlank() || EMPTY_CODE_FENCE.matcher(content.strip()).matches()) {
+            onError(new RemoteException("本轮知识问答未收到有效正文，请重试"));
+            return;
+        }
         String messageId = null;
         try {
             String thinkingContent = thinking.isEmpty() ? null : thinking.toString();
-            ChatMessage message = ChatMessage.assistant(answer.toString(), thinkingContent, resolveThinkingDuration());
+            ChatMessage message = ChatMessage.assistant(content, thinkingContent, resolveThinkingDuration());
             message.setSources(sources);
             message.setRetrievedChunks(groundingChunks);
             message.setReplyToMessageId(replyToMessageId);

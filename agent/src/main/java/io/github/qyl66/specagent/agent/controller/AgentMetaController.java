@@ -45,7 +45,8 @@ public class AgentMetaController {
 
     @GetMapping("/agent/v1/meta")
     public Result<AgentMetaVO> meta() {
-        boolean mcpConfigured = toolCatalog.mcpToolCount() > 0;
+        List<String> mcpToolIds = toolCatalog.mcpToolIds();
+        boolean mcpConfigured = !mcpToolIds.isEmpty();
         // 能力清单随实况增删，否则会与 mcpConfigured 各说各话，前端只能自己对齐
         List<String> capabilities = new ArrayList<>(List.of("react", "knowledge-base"));
         if (mcpConfigured) {
@@ -57,6 +58,6 @@ public class AgentMetaController {
                 agentProperties.getMaxIters(),
                 List.copyOf(capabilities),
                 mcpConfigured ? "native + mcp" : "native",
-                mcpConfigured));
+                mcpConfigured, mcpToolIds));
     }
 }

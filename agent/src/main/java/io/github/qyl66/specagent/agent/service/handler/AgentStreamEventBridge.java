@@ -34,8 +34,10 @@ import io.github.qyl66.specagent.agent.enums.AgentMessageStatus;
 import io.github.qyl66.specagent.agent.enums.AgentSSEEventType;
 import io.github.qyl66.specagent.agent.enums.AgentToolStatus;
 import io.github.qyl66.specagent.agent.service.AgentConversationService;
+import io.github.qyl66.specagent.agent.skill.SkillLoadTool;
 import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.ResolvedCatalog;
 import io.github.qyl66.specagent.agent.tool.AgentToolExecutionFacts;
+import io.github.qyl66.specagent.agent.tool.StorefrontAnswerPolicy;
 import io.github.qyl66.specagent.agent.tool.AgentToolExecutionFacts.ToolBatchFact;
 import io.github.qyl66.specagent.agent.tool.AgentToolExecutionFacts.ToolFact;
 import io.github.qyl66.specagent.framework.web.SseEmitterSender;
@@ -109,6 +111,9 @@ public class AgentStreamEventBridge {
      * 批次号、序号与工具起止的唯一来源，桥只投影
      */
     private final AgentToolExecutionFacts facts;
+    private final StorefrontAnswerPolicy answerPolicy;
+    private final String latestUserTurn;
+    private final StringBuilder guardedDraft = new StringBuilder();
 
     private final Object stateLock = new Object();
 
@@ -140,7 +145,8 @@ public class AgentStreamEventBridge {
     @Builder
     public AgentStreamEventBridge(AgentRunHandle runHandle, AgentConversationService conversationService,
                                   ResolvedCatalog catalog, String conversationId, String userId, String title,
-                                  String replyToMessageId, Clock clock, AgentToolExecutionFacts facts) {
+                                  String replyToMessageId, Clock clock, AgentToolExecutionFacts facts,
+                                  StorefrontAnswerPolicy answerPolicy, String latestUserTurn) {
         this.runHandle = runHandle;
         this.sender = runHandle.getSender();
         this.conversationService = conversationService;
@@ -151,6 +157,8 @@ public class AgentStreamEventBridge {
         this.replyToMessageId = replyToMessageId;
         this.clock = clock;
         this.facts = facts;
+        this.answerPolicy = answerPolicy == null ? StorefrontAnswerPolicy.STANDARD : answerPolicy;
+        this.latestUserTurn = latestUserTurn;
     }
 
     public void onEvent(AgentEvent event) {
@@ -191,6 +199,10 @@ public class AgentStreamEventBridge {
                 String streamed = textOf(TextKind.ANSWER);
                 // 优先用流式增量，为空时回退到终答消息
                 content = StrUtil.isNotBlank(streamed) ? streamed : fallbackText;
+                if (answerPolicy != StorefrontAnswerPolicy.STANDARD) {
+                    String draft = guardedDraft.isEmpty() ? fallbackText : guardedDraft.toString();
+                    content = answerPolicy.safeAnswer(facts.guardedStoreAnswer(answerPolicy), draft, latestUserTurn);
+                }
                 // 非流式场景没有增量，块和增量都要一次性补发
                 resend = streamed.isEmpty() && StrUtil.isNotBlank(content);
                 if (resend) {
@@ -260,6 +272,17 @@ public class AgentStreamEventBridge {
     }
 
     private void onTextDelta(TextKind textKind, String delta) {
+        if (answerPolicy != StorefrontAnswerPolicy.STANDARD) {
+            if (textKind == TextKind.ANSWER && delta != null) {
+                synchronized (stateLock) {
+                    int remaining = 240 - guardedDraft.length();
+                    if (remaining > 0) {
+                        guardedDraft.append(delta, 0, Math.min(delta.length(), remaining));
+                    }
+                }
+            }
+            return;
+        }
         if (StrUtil.isEmpty(delta)) {
             return;
         }
@@ -457,6 +480,9 @@ public class AgentStreamEventBridge {
             block.setStatus(AgentToolStatus.of(event.getState()).value());
             block.setResult(buffer == null ? null : buffer.toString());
             applyExecutionTimes(block);
+            if (AgentToolStatus.DONE.value().equals(block.getStatus()) && block.getToolCallId() != null) {
+                attachObservedEvidence(block, facts.toolFact(block.getToolCallId()));
+            }
             progress = AgentToolProgress.of(block);
         }
         sender.sendEvent(AgentSSEEventType.BLOCK.value(), progress);
@@ -680,13 +706,17 @@ public class AgentStreamEventBridge {
     private boolean settleOpenToolBlock(AgentBlock block) {
         // 可能已进过工具体，补上真实起止
         applyExecutionTimes(block);
-        ToolResultBlock result = facts.toolFact(block.getToolCallId()).result();
+        ToolFact fact = facts.toolFact(block.getToolCallId());
+        ToolResultBlock result = fact.result();
         if (result == null) {
             block.setStatus(AgentToolStatus.INTERRUPTED.value());
             return false;
         }
         block.setStatus(AgentToolStatus.of(result.getState()).value());
         block.setResult(resultTextOf(result));
+        if (AgentToolStatus.DONE.value().equals(block.getStatus()) && block.getToolCallId() != null) {
+            attachObservedEvidence(block, fact);
+        }
         return true;
     }
 
@@ -699,6 +729,17 @@ public class AgentStreamEventBridge {
                 .map(block -> StrUtil.emptyIfNull(((TextBlock) block).getText()))
                 .collect(Collectors.joining());
         return StrUtil.emptyToNull(StrUtil.sub(text, 0, TOOL_RESULT_MAX_CHARS));
+    }
+
+    private static void attachObservedEvidence(AgentBlock block, ToolFact fact) {
+        block.setSources(fact.sources());
+        block.setCatalogueEvidence(fact.catalogueEvidence());
+        ToolResultBlock outcome = fact.result();
+        if (SkillLoadTool.TOOL_NAME.equals(block.getName()) && outcome != null && outcome.getMetadata() != null
+                && outcome.getMetadata().get(SkillLoadTool.LOADED_SKILL_SHA256_METADATA_KEY) instanceof String digest
+                && digest.matches("[a-f0-9]{64}")) {
+            block.setLoadedSkillBodySha256(digest);
+        }
     }
 
     /**

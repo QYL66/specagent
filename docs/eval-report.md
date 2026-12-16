@@ -94,3 +94,18 @@ python docs/benchmark/score_e2e.py --case CL-02 .output/regression/a/e2e_local_r
 `pass_k` 统计同一题的 k 次尝试全部通过程序检查的比例，同时给出可评分题数与所选题数。缺少录制轮次且未观察到失败的尝试记为 `incomplete`。复评报告记录题库、录制文件的 SHA-256 和评分规则版本。关键事实、追问是否命中所缺字段、快充功率的证据归属仍需人工复核。
 
 冷启动对照使用专用评测实例，以 `--agent.memory.long-term-enabled=false` 启动后端，各次使用相同目录和模型配置。要评估长期记忆，应保持记忆开启并为独立尝试准备等价的初始账号状态。两种运行的指标应分别解释。
+
+### 隔离账号的两轮澄清复测
+
+以同一目录和模型配置分别启动基线和更新版应用。下面的命令只跑 10 道澄清题。采集器用本机管理员创建临时普通账号，同题两轮使用同一个账号和会话，换题则创建新账号。每题结束后通过应用删除账号，审计和对话记录仍可能保留，因此在专用评测实例运行。
+
+```powershell
+python docs/benchmark/run_e2e.py --clarifications --isolate-users --out .output/clarification/before
+# 用相同配置启动更新版应用后
+python docs/benchmark/run_e2e.py --clarifications --isolate-users --out .output/clarification/after
+python docs/benchmark/score_e2e.py --clarifications .output/clarification/after/e2e_local_raw.jsonl
+```
+
+评分规则 v2 将商城工具随流返回的结构化来源和正文 URL 一并计入覆盖率，并保留结构化 URL 列表。旧采集仍按正文 URL 评分。追问字段和快充功率的证据归属继续人工核对。上面的历史结果继续使用原评测口径。
+
+2026-12-15 的历史复算、旧答核对、五组离线检索重跑、Skill 测试及保留集在独立的[本轮验证记录](verification.md)中。原始输入和历史评分保持原口径。

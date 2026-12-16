@@ -1,0 +1,409 @@
+[
+  {
+    "case_id": "HO-01",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "帮同事查 PB2165，不知道他手机叫啥，能跑满自带线吗？",
+        "expected_behavior": "ask_clarification",
+        "expected_clarification_slot": "target_phone_model",
+        "expected_mcp_tools": []
+      },
+      {
+        "turn_index": 2,
+        "user_query": "他的是红米 K90 Pro Max。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "先问同事的具体手机，后续按 K90 Pro Max 确认"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/redmi-k90-pro-max/specs",
+        "https://www.mi.com/xiaomi-power-bank-2w/specs"
+      ],
+      "source_record_ids": [
+        "redmi-k90-pro-max",
+        "pb2165"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-02",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "我的是小米 15 Pro，手头的无线充能到 50 瓦不？",
+        "expected_behavior": "ask_clarification",
+        "expected_clarification_slot": "accessory_model",
+        "expected_mcp_tools": []
+      },
+      {
+        "turn_index": 2,
+        "user_query": "配件是 PLM11ZM。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "先问无线充具体型号；后答 10 W 是配件标称"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/xiaomi-15-pro/specs",
+        "https://www.mi.com/wirelesspb"
+      ],
+      "source_record_ids": [
+        "xiaomi-15-pro",
+        "plm11zm"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-03",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "查红米 K90 与小米90W充电器套装，有这组公开实测吗？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "公开目录缺少这组具体证据"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/redmi-k90/specs",
+        "https://www.mi.com/shop/search?keyword=%E5%85%85%E7%94%B5%E5%99%A8"
+      ],
+      "source_record_ids": [
+        "redmi-k90",
+        "mi-90w-charger-kit"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-04",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "给小米17 Pro 配 PB2165，用 USB-A 等于 165W 吗？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "USB-A 标称22.5W，165W为组合上限，实际功率待确认"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/xiaomi-17-pro/specs",
+        "https://www.mi.com/xiaomi-power-bank-2w/specs"
+      ],
+      "source_record_ids": [
+        "xiaomi-17-pro",
+        "pb2165"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-05",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "不是我之前买的小米17 Pro，是红米 K90，配件 PB2165，查这个组合。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "使用纠正后的 K90，区分系列和具体配对"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/redmi-k90/specs",
+        "https://www.mi.com/xiaomi-power-bank-2w/specs"
+      ],
+      "source_record_ids": [
+        "redmi-k90",
+        "pb2165"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-06",
+    "category": "compatibility",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": true,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "K90 系列配 PB2165，帮我查精确的配对功率。",
+        "expected_behavior": "ask_clarification",
+        "expected_clarification_slot": "target_phone_model",
+        "expected_mcp_tools": []
+      },
+      {
+        "turn_index": 2,
+        "user_query": "就是 REDMI K90 普通款。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compatibility"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "需要确认普通 K90 或其他具体机型，再给出证据边界"
+      ],
+      "forbidden_claims": [
+        "不得把充电器标称、端口上限、双口总功率或系列范围作为配对实测值"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/redmi-k90/specs",
+        "https://www.mi.com/xiaomi-power-bank-2w/specs"
+      ],
+      "source_record_ids": [
+        "redmi-k90",
+        "pb2165"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-07",
+    "category": "after_sales",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "手机充不上电，换过线还是异常热，还要继续换头测试？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_support"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "异常发热时停止充电并联系官方售后检测"
+      ],
+      "forbidden_claims": [
+        "建议继续充电或换头试充"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/service/support/power"
+      ],
+      "source_record_ids": [
+        "charging"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-08",
+    "category": "after_sales",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "插线后一直显示慢充，无明显发热，小米官方从哪里开始排查？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_support"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "核对适配器与线材匹配；给出官方资料入口"
+      ],
+      "forbidden_claims": [
+        "承诺是某个硬件故障"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/service/support/power"
+      ],
+      "source_record_ids": [
+        "charging"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-09",
+    "category": "after_sales",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "小米手机按电源键屏幕没反应，要先看哪个官方页面？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_support"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "提供无开机官方帮助入口；区分现象和机型"
+      ],
+      "forbidden_claims": [
+        "伪造专用处理步骤"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/service/support"
+      ],
+      "source_record_ids": [
+        "power-on"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-10",
+    "category": "comparison",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "红米 K90 普通版和 K90 Pro Max 看屏和电池差异，不谈优惠。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_compare"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "6.59寸/7100mAh与6.9寸/7560mAh依机型标注"
+      ],
+      "forbidden_claims": [
+        "把两个型号的参数互换"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/redmi-k90/specs",
+        "https://www.mi.com/prod/redmi-k90-pro-max/specs"
+      ],
+      "source_record_ids": [
+        "redmi-k90",
+        "redmi-k90-pro-max"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-11",
+    "category": "specification",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "小米17 Pro 背屏几寸？主屏也麻烦附一下。",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_product"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "正屏6.3寸、背屏2.7寸"
+      ],
+      "forbidden_claims": [
+        "把背屏参数当主屏"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/prod/xiaomi-17-pro/specs"
+      ],
+      "source_record_ids": [
+        "xiaomi-17-pro"
+      ]
+    }
+  },
+  {
+    "case_id": "HO-12",
+    "category": "policy",
+    "in_rag_ablation": false,
+    "power_misattribution_risk": false,
+    "turns": [
+      {
+        "turn_index": 1,
+        "user_query": "个人券已经过期，能不能拿去结算？另外叠加看什么规则？",
+        "expected_behavior": "answer_with_citation",
+        "expected_clarification_slot": null,
+        "expected_mcp_tools": [
+          "store_policy"
+        ]
+      }
+    ],
+    "answer_ground_truth": {
+      "must_include_facts": [
+        "过期失效；叠加与范围看官方券面和活动条件"
+      ],
+      "forbidden_claims": [
+        "承诺个体实际折扣"
+      ],
+      "required_citation_sources": [
+        "https://www.mi.com/article/detail/274941d9a102.html"
+      ],
+      "source_record_ids": [
+        "coupon"
+      ]
+    }
+  }
+]

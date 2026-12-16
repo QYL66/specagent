@@ -58,7 +58,8 @@ class KnowledgeSearchToolTest {
         ToolResultBlock result = tool.callAsync(param).block();
 
         assertThat(tool.getName()).isEqualTo(KnowledgeSearchTool.TOOL_NAME);
-        assertThat(tool.getDescription()).isEqualTo("检索当前 Agent 的企业知识库");
+        assertThat(tool.getDescription()).startsWith("检索当前 Agent 的企业知识库\n")
+                .contains("政策资料未列出的机型、门店和故障条款需向官方核验");
         assertThat(tool.getParameters()).containsEntry("required", List.of("query"));
         assertThat(result).isNotNull();
         assertThat(result.getState()).isEqualTo(ToolResultState.SUCCESS);

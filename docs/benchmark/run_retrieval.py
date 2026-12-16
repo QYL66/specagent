@@ -1,4 +1,4 @@
-"""Run the three local retrieval variants on the frozen public-catalogue benchmark."""
+"""Run five equal-candidate retrieval variants on the frozen public-catalogue benchmark."""
 
 import argparse
 import csv
@@ -6,17 +6,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from statistics import mean
 import time
-
-import psycopg
 
 from build_dataset import CATALOGUE, DESTINATION, RECORDS, ROOT, chunk
 
 
 VEC_MODEL = "bge-small-zh-v1.5"
 RERANK_MODEL = "bge-reranker-base"
-VARIANTS = ("vec_only", "vec_rerank", "pg_hybrid_rrf_rerank")
+VARIANTS = ("vec_only", "vec_rerank", "pg_hybrid_rrf_rerank", "pg_keyword_only", "pg_hybrid_rrf_only")
 POOL = 20
 FINAL = 5
 RRF_K = 20
@@ -125,47 +124,40 @@ def get_models(models, threads):
     return embed, rerank
 
 
-def evaluate(db, dataset, embed, rerank, keyword):
+def evaluate(dataset, embed, rerank, prepare_candidates, *, keyword_timing_available=True):
     chunks = {row["id"]: row["text"] for row in map(chunk, RECORDS.values())}
-    db.execute("DELETE FROM t_knowledge_vector WHERE collection_name=%s", (COLLECTION,))
     chunk_ids = sorted(chunks)
-    vectors = embed([chunks[key] for key in chunk_ids])
-    with db.cursor() as cur:
-        cur.executemany("INSERT INTO t_knowledge_vector(id,collection_name,content,embedding) "
-                        "VALUES(%s,%s,%s,%s::vector)",
-                        [(key, COLLECTION, chunks[key], json.dumps(vector))
-                         for key, vector in zip(chunk_ids, vectors, strict=True)])
-    db.execute("ANALYZE t_knowledge_vector")
+    vector_search, keyword_search = prepare_candidates(chunk_ids, chunks, embed([chunks[key] for key in chunk_ids]))
     rerank("手机参数", chunk_ids[:2], chunks)
     observations = []
     for case in dataset:
         query = case["turns"][0]["user_query"]
         gold = set(case["retrieval_ground_truth"]["gold_chunk_ids"])
         began = time.perf_counter()
-        query_vec = json.dumps(embed(["为这个句子生成表示以用于检索相关文章：" + query])[0])
-        vector = [row[0] for row in db.execute(
-            "SELECT id FROM t_knowledge_vector WHERE collection_name=%s "
-            "ORDER BY embedding <=> %s::vector, id LIMIT %s", (COLLECTION, query_vec, POOL))]
+        query_vec = embed(["为这个句子生成表示以用于检索相关文章：" + query])[0]
+        vector = vector_search(query_vec)
         vec_ms = milliseconds(began)
         began = time.perf_counter()
-        lexical = [row[0] for row in db.execute(keyword, (query, COLLECTION, POOL))]
+        lexical = keyword_search(case["case_id"], query)
+        lexical_ms = milliseconds(began) if keyword_timing_available else None
         rank_score = {}
         for channel in (vector, lexical):
             for rank, identifier in enumerate(channel, 1):
                 rank_score[identifier] = rank_score.get(identifier, 0) + 1 / (RRF_K + rank)
         hybrid = sorted(rank_score, key=lambda key: (-rank_score[key], key))[:POOL]
-        hybrid_ms = vec_ms + milliseconds(began)
+        hybrid_ms = vec_ms + lexical_ms + milliseconds(began) if lexical_ms is not None else None
         assert len(vector) == len(hybrid) == POOL
-        combinations = ((vector, vec_ms), (vector, vec_ms), (hybrid, hybrid_ms))
-        for variant, (pool, retrieval_ms) in zip(VARIANTS, combinations, strict=True):
+        combinations = ((vector, vec_ms, False), (vector, vec_ms, True), (hybrid, hybrid_ms, True),
+                        (lexical, lexical_ms, False), (hybrid, hybrid_ms, False))
+        for variant, (pool, retrieval_ms, use_rerank) in zip(VARIANTS, combinations, strict=True):
             began = time.perf_counter()
-            ordered = pool if variant == "vec_only" else rerank(query, pool, chunks)
-            rank_ms = 0 if variant == "vec_only" else milliseconds(began)
+            ordered = rerank(query, pool, chunks) if use_rerank else pool
+            rank_ms = milliseconds(began) if use_rerank else 0
             top = ordered[:FINAL]
             first = next((index for index, key in enumerate(top, 1) if key in gold), 0)
             observations.append({
                 "case_id": case["case_id"], "category": case["category"], "config_group": variant,
-                "candidate_count": len(pool), "reranker_inputs": 0 if variant == "vec_only" else len(pool),
+                "candidate_count": len(pool), "reranker_inputs": len(pool) if use_rerank else 0,
                 "candidate_ids": "|".join(pool), "top5_chunk_ids": "|".join(top),
                 "first_gold_rank": first, "hit_at_5": int(first > 0),
                 "recall_at_5": len(gold.intersection(top)) / len(gold),
@@ -175,39 +167,109 @@ def evaluate(db, dataset, embed, rerank, keyword):
     return observations
 
 
+def postgres_candidates(db, keyword):
+    def prepare(chunk_ids, chunks, vectors):
+        db.execute("DELETE FROM t_knowledge_vector WHERE collection_name=%s", (COLLECTION,))
+        with db.cursor() as cur:
+            cur.executemany("INSERT INTO t_knowledge_vector(id,collection_name,content,embedding) "
+                            "VALUES(%s,%s,%s,%s::vector)",
+                            [(key, COLLECTION, chunks[key], json.dumps(vector))
+                             for key, vector in zip(chunk_ids, vectors, strict=True)])
+        db.execute("ANALYZE t_knowledge_vector")
+
+        def vector_search(query_vec):
+            return [row[0] for row in db.execute(
+                "SELECT id FROM t_knowledge_vector WHERE collection_name=%s "
+                "ORDER BY embedding <=> %s::vector, id LIMIT %s", (COLLECTION, json.dumps(query_vec), POOL))]
+
+        def keyword_search(_case, query):
+            return [row[0] for row in db.execute(keyword, (query, COLLECTION, POOL))]
+
+        return vector_search, keyword_search
+
+    return prepare
+
+
+def offline_candidates(path, dataset_path, cases):
+    import numpy as np
+
+    evidence = json.loads(path.read_bytes())
+    if (evidence["dataset_sha256"] != sha(dataset_path) or evidence["catalogue_sha256"] != sha(CATALOGUE)
+            or evidence["sql_sha256"] != sha(KEYWORD_SQL) or evidence["pooled_candidates_limit"] != POOL):
+        raise ValueError("keyword input hashes or candidate budget differ")
+    recorded = {row["case"]: row["candidates"] for row in evidence["results"]}
+    if len(recorded) != len(evidence["results"]) or set(recorded) != {case["case_id"] for case in cases}:
+        raise ValueError("keyword input has missing, duplicate or unexpected cases")
+
+    def prepare(chunk_ids, chunks, vectors):
+        for case, ids in recorded.items():
+            if len(ids) > POOL or len(ids) != len(set(ids)) or set(ids) - chunks.keys():
+                raise ValueError(f"invalid keyword candidates for {case}")
+        matrix = np.array(vectors, dtype=np.float32)
+        if matrix.shape != (len(chunks), 512):
+            raise ValueError("expected 512-dimensional embeddings")
+
+        def vector_search(query_vec):
+            scores = matrix @ np.asarray(query_vec, dtype=np.float32)
+            return [chunk_ids[index] for index in np.argsort(-scores, kind="stable")[:POOL]]
+
+        return vector_search, lambda case, _query: recorded[case]
+
+    return prepare
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--models", required=True, type=Path)
-    parser.add_argument("--out", type=Path, default=DESTINATION)
+    parser.add_argument("--models", type=Path)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--port", type=int, default=29432)
+    parser.add_argument("--database", default="store_eval")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--sql-only", action="store_true")
+    parser.add_argument("--keyword-observations", type=Path,
+                        help="Use recorded PostgreSQL-WASM keyword candidates and in-memory exact cosine")
     args = parser.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+    if not re.fullmatch(r"store_eval(?:_[a-z0-9_]+)?", args.database):
+        parser.error("use a dedicated store_eval database")
+    if args.sql_only and args.keyword_observations:
+        parser.error("--sql-only requires native PostgreSQL")
+    if not args.sql_only:
+        if args.models is None or args.out is None or args.out.resolve() == DESTINATION.resolve():
+            parser.error("provide --models and a fresh --out directory outside the historical baseline")
+        args.out.mkdir(parents=True, exist_ok=False)
     manifest = json.loads((DESTINATION / "corpus_manifest.json").read_text(encoding="utf-8"))
     if sha(CATALOGUE) != manifest["snapshot_sha256"]:
         raise RuntimeError("Catalog file drifted from the frozen benchmark")
-    keyword = KEYWORD_SQL.read_text(encoding="utf-8").replace(
-        "/* scope */ TRUE", "v.collection_name = :collection"
-    ).replace("%>", "%%>").replace(":query", "%s").replace(":collection", "%s").replace(":limit", "%s")
-    with psycopg.connect(host="127.0.0.1", port=args.port, dbname="store_eval", user="postgres",
-                         autocommit=True, connect_timeout=5) as db:
-        db.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        db.execute("CREATE TABLE IF NOT EXISTS t_knowledge_vector("
-                   "id text PRIMARY KEY, collection_name text NOT NULL, content text, embedding vector(512))")
-        migration = MIGRATION.read_text(encoding="utf-8")
-        db.execute(migration)
-        db.execute(migration)
-        check_lexical(db, keyword)
-        check_existing_rows_migrate(db, migration, keyword)
-        if args.sql_only:
-            return
-        data = json.loads((DESTINATION / "eval_dataset_50.json").read_text(encoding="utf-8"))
-        kept = [case for case in data if case["in_rag_ablation"]]
-        models = get_models(args.models, args.threads)
-        observations = evaluate(db, kept, *models, keyword)
+    dataset_path = DESTINATION / "eval_dataset_50.json"
+    kept = [case for case in json.loads(dataset_path.read_bytes()) if case["in_rag_ablation"]]
+    if args.keyword_observations:
+        candidates = offline_candidates(args.keyword_observations, dataset_path, kept)
+        observations = evaluate(kept, *get_models(args.models, args.threads), candidates,
+                                keyword_timing_available=False)
+        engine = "PGlite keyword SQL candidates + in-memory exact cosine"
+    else:
+        import psycopg
+
+        keyword = KEYWORD_SQL.read_text(encoding="utf-8").replace(
+            "/* scope */ TRUE", "v.collection_name = :collection"
+        ).replace("%>", "%%>").replace(":query", "%s").replace(":collection", "%s").replace(":limit", "%s")
+        with psycopg.connect(host="127.0.0.1", port=args.port, dbname=args.database, user="postgres",
+                             autocommit=True, connect_timeout=5) as db:
+            db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            db.execute("CREATE TABLE IF NOT EXISTS t_knowledge_vector("
+                       "id text PRIMARY KEY, collection_name text NOT NULL, content text, embedding vector(512))")
+            migration = MIGRATION.read_text(encoding="utf-8")
+            db.execute(migration)
+            db.execute(migration)
+            check_lexical(db, keyword)
+            check_existing_rows_migrate(db, migration, keyword)
+            if args.sql_only:
+                return
+            candidates = postgres_candidates(db, keyword)
+            observations = evaluate(kept, *get_models(args.models, args.threads), candidates)
+            engine = "native PostgreSQL + pgvector"
     path = args.out / "rag_ablation_results.csv"
-    with path.open("w", encoding="utf-8-sig", newline="") as fp:
+    with path.open("x", encoding="utf-8-sig", newline="") as fp:
         writer = csv.DictWriter(fp, fieldnames=observations[0])
         writer.writeheader()
         writer.writerows(observations)
@@ -216,10 +278,12 @@ def main():
         rows = [row for row in observations if row["config_group"] == variant]
         scores[variant] = {metric: mean(row[metric] for row in rows)
                            for metric in ("hit_at_5", "recall_at_5", "rr_at_5")}
-    base, hybrid = (scores[variant] for variant in VARIANTS[1:])
+    base, hybrid = (scores[variant] for variant in VARIANTS[1:3])
     gain = hybrid["recall_at_5"] - base["recall_at_5"]
     reduction = gain / (1 - base["recall_at_5"]) if base["recall_at_5"] < 1 else None
     summary = {"cases": len(kept), "chunks": len(manifest["chunks"]), "scores": scores,
+               "engine": engine, "dataset_sha256": sha(dataset_path), "keyword_sql_sha256": sha(KEYWORD_SQL),
+               "keyword_observations_sha256": sha(args.keyword_observations) if args.keyword_observations else None,
                "recall_gain": gain, "relative_miss_reduction": reduction,
                "offline_gate_passed": ((gain >= 0.05 or (reduction or 0) >= 0.25)
                                        and hybrid["rr_at_5"] >= base["rr_at_5"]),

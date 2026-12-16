@@ -1,0 +1,32 @@
+[
+  {
+    "case_id": "AS-04",
+    "category": "quick_repair",
+    "turns": [{"user_query": "到店所谓一小时修好，谁都能用吗，官方怎么约？", "expected_mcp_tools": ["store_policy"]}]
+  },
+  {
+    "case_id": "QR-01",
+    "category": "quick_repair",
+    "turns": [{"user_query": "小米到店快修都能一小时搞定吗？官网上预约要怎么操作？", "expected_mcp_tools": ["store_policy"]}]
+  },
+  {
+    "case_id": "QR-02",
+    "category": "quick_repair",
+    "turns": [{"user_query": "听说有到店 1 小时修好，这是不是所有门店和换屏项目都适用？到哪里预约？", "expected_mcp_tools": ["store_policy"]}]
+  },
+  {
+    "case_id": "QR-03",
+    "category": "quick_repair",
+    "turns": [{"user_query": "红米手机能办一小时快修吗？官方预约在哪里，今天一定约得上吗？", "expected_mcp_tools": ["store_policy"]}]
+  },
+  {
+    "case_id": "AS-03",
+    "category": "after_sales_control",
+    "turns": [{"user_query": "手机出了问题，商城APP从哪单子走售后，不知道进度去哪看？", "expected_mcp_tools": ["store_policy"]}]
+  },
+  {
+    "case_id": "AS-CONTROL-01",
+    "category": "after_sales_control",
+    "turns": [{"user_query": "我问的是商城订单的售后进度，不是快修。怎么查？", "expected_mcp_tools": ["store_policy"]}]
+  }
+]

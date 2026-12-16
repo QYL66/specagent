@@ -108,7 +108,11 @@ public class AgentToolCatalog {
      * 当前可用的 MCP 工具数量，用于 meta 探活接口
      */
     public int mcpToolCount() {
-        return resolveMcpTools().bindings.size();
+        return mcpToolIds().size();
+    }
+
+    public List<String> mcpToolIds() {
+        return resolveMcpTools().bindings.stream().map(McpToolBinding::toolId).toList();
     }
 
     private String resolveKnowledgeToolDescription(Map<String, String> prompts) {
@@ -178,6 +182,11 @@ public class AgentToolCatalog {
             String effectiveDescription = StrUtil.isNotBlank(description)
                     ? description
                     : StrUtil.emptyIfNull(definition.description());
+            if (("store_compatibility".equals(toolId) || "store_policy".equals(toolId))
+                    && StrUtil.isNotBlank(definition.description())
+                    && !effectiveDescription.equals(definition.description())) {
+                effectiveDescription += "\n" + definition.description();
+            }
             return new McpToolBinding(toolId, displayName, effectiveDescription,
                     McpTool.convertMcpSchemaToParameters(definition.inputSchema(), Set.of()),
                     Boolean.TRUE.equals(readOnlyHint),

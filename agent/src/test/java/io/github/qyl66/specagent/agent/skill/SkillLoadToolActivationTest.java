@@ -19,6 +19,8 @@
 
 package io.github.qyl66.specagent.agent.skill;
 
+import cn.hutool.crypto.digest.DigestUtil;
+import io.agentscope.core.tool.ToolCallParam;
 import io.github.qyl66.specagent.agent.tool.AgentMcpClients.RemoteTool;
 import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.McpToolBinding;
 import io.github.qyl66.specagent.agent.tool.McpToolProxy;
@@ -66,6 +68,28 @@ class SkillLoadToolActivationTest {
 
     private static final String SKILL_CODE = "return_apply";
     private static final String MCP_TOOL = "return_submit";
+
+    @Test
+    void reloadCapturesNewBodyHashWhenTheSameRegistryEntryChanges() {
+        String code = "store_charging_compatibility";
+        String oldBody = "先核对系列。";
+        String updatedBody = "核对具体型号和端口。";
+        var registry = mock(AgentSkillRegistry.class);
+        when(registry.findByCode(code)).thenReturn(
+                new AgentSkill(code, "快充", "查询快充", oldBody, List.of()),
+                new AgentSkill(code, "快充", "查询快充", updatedBody, List.of()));
+        var tool = new SkillLoadTool(registry);
+        ToolCallParam input = ToolCallParam.builder().input(Map.of("skill_code", code)).build();
+
+        var original = tool.callAsync(input).block(Duration.ofSeconds(5));
+        var revised = tool.callAsync(input).block(Duration.ofSeconds(5));
+        assertThat(original.getMetadata()).containsEntry(SkillLoadTool.LOADED_SKILL_SHA256_METADATA_KEY,
+                DigestUtil.sha256Hex(oldBody));
+        assertThat(revised.getMetadata()).containsEntry(SkillLoadTool.LOADED_SKILL_SHA256_METADATA_KEY,
+                DigestUtil.sha256Hex(updatedBody));
+        assertThat(revised.getOutput()).singleElement().isInstanceOfSatisfying(TextBlock.class,
+                block -> assertThat(block.getText()).contains(updatedBody).doesNotContain(oldBody));
+    }
 
     @Test
     void shouldExposeAndExecuteMcpToolAfterLoadingSkillInSameCall() {

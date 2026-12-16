@@ -4355,6 +4355,27 @@ textarea {
   color: var(--agent-muted);
 }
 
+.agent-app .agent-sources {
+  border-top: var(--agent-hair);
+  margin: var(--agent-s2) 0 0 40px;
+  padding: var(--agent-s2) 0;
+  color: var(--agent-muted);
+  font-size: var(--agent-t-sm);
+}
+
+.agent-app .agent-sources ul {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.agent-app .agent-sources a {
+  color: var(--agent-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
 /* 一条轨迹行：左轴节点 + 内容 */
 .agent-app .agent-row {
   display: grid;

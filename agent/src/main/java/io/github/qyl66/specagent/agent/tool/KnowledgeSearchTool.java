@@ -63,7 +63,8 @@ public class KnowledgeSearchTool implements AgentTool {
 
     @Override
     public String getDescription() {
-        return description;
+        return description + "\n根据工具证据回答已确认的适用范围。政策资料未列出的机型、门店和故障条款需向官方核验。"
+                + "项目演示数据没有官方政策或实时号源的效力。";
     }
 
     @Override

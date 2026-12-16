@@ -7,9 +7,12 @@ import json
 from pathlib import Path
 import re
 
+from business_score import VERSION as BUSINESS_VERSION, repetition_summary, score_business
 
 DATA = Path(__file__).with_name("eval_dataset_50.json")
-SCORE_VERSION = "store-program-v1"
+BUSINESS_RULES_PATH = Path(__file__).with_name("business_rules_v1.json")
+BUSINESS_RULES = json.loads(BUSINESS_RULES_PATH.read_bytes())
+SCORE_VERSION = "store-program-v2"
 URL = re.compile(r"""https?://[^\s<>\[\]()"'`，。；！？、（）【】]+""")
 
 
@@ -31,6 +34,9 @@ def load_capture(path, known_turns):
                 raise ValueError("invalid status or answer")
             if not isinstance(row["tools"], list) or any(not isinstance(tool, dict) for tool in row["tools"]):
                 raise ValueError("invalid tool trace")
+            sources = row.get("sources", [])
+            if not isinstance(sources, list) or any(not isinstance(source, dict) for source in sources):
+                raise ValueError("invalid source trace")
             task_id = row.get("task_id")
             if task_id:
                 if task_id in task_ids:
@@ -59,10 +65,12 @@ def score_turn(row, turn, ground_truth):
             result["tool_path"] = all(tool.get("name") == "load_skill" for tool in row["tools"])
         else:
             result["tool_path"] = expected_tools <= succeeded
-            urls = {url.rstrip(".,;!?") for url in URL.findall(row["answer"])}
-            missing_urls = sorted(set(ground_truth["required_citation_sources"]) - urls)
+            inline = {url.rstrip(".,;!?") for url in URL.findall(row["answer"])}
+            structured = {source["url"] for source in row.get("sources", []) if isinstance(source.get("url"), str)}
+            missing_urls = sorted(set(ground_truth["required_citation_sources"]) - (inline | structured))
             result["source_url_coverage"] = not missing_urls
             result["missing_source_urls"] = missing_urls
+            result["structured_source_urls"] = sorted(structured)
         result["missing_successful_tools"] = sorted(expected_tools - succeeded)
     passed = all(value for value in result.values() if isinstance(value, bool))
     return {"status": "pass" if passed else "fail", "task_id": row.get("task_id"), **result}
@@ -76,7 +84,8 @@ def score_attempt(rows, case):
         turns[index] = score_turn(row, turn, case["answer_ground_truth"])
     states = {turn["status"] for turn in turns.values()}
     status = "fail" if "fail" in states else "incomplete" if "missing" in states else "pass"
-    return {"status": status, "turns": turns}
+    business = score_business(rows, case, turns, BUSINESS_RULES.get(case["case_id"]))
+    return {"status": status, "turns": turns, "business": business}
 
 
 def score_batch(captures, cases, dataset_hash):
@@ -88,11 +97,16 @@ def score_batch(captures, cases, dataset_hash):
     stable = sum(all(r["status"] == "pass" for r in results) for results in eligible)
     return {
         "score_version": SCORE_VERSION,
+        "business_score_version": BUSINESS_VERSION,
+        "business_rules_sha256": sha256(BUSINESS_RULES_PATH.read_bytes()).hexdigest(),
         "dataset_sha256": dataset_hash,
         "capture_sha256": [digest for _, digest in captures],
         "attempt_counts": dict(counts),
         "pass_k": {"k": len(captures), "passed_cases": stable, "evaluable_cases": len(eligible),
                    "selected_cases": len(cases), "rate": stable / len(eligible) if eligible else None},
+        "business_status_counts": dict(Counter(row["business"]["status"]
+                                               for results in attempts.values() for row in results)),
+        "business_repetition": repetition_summary(attempts),
         "cases": attempts,
     }
 
@@ -103,8 +117,10 @@ def main():
                         help="One independent capture file per repeat")
     parser.add_argument("--case", action="append", metavar="ID",
                         help="Score selected cases only (repeatable)")
+    parser.add_argument("--clarifications", action="store_true", help="Score the two-turn clarification cases")
+    parser.add_argument("--dataset", type=Path, default=DATA)
     args = parser.parse_args()
-    dataset = DATA.read_bytes()
+    dataset = args.dataset.read_bytes()
     all_cases = json.loads(dataset)
     known_cases = {case["case_id"] for case in all_cases}
     known_turns = {(case["case_id"], turn["turn_index"])
@@ -112,6 +128,10 @@ def main():
     if args.case and (unknown := set(args.case) - known_cases):
         parser.error("unknown cases: " + ", ".join(sorted(unknown)))
     cases = [case for case in all_cases if not args.case or case["case_id"] in args.case]
+    if args.clarifications:
+        cases = [case for case in cases if case["category"] == "multi_turn_clarify"]
+    if not cases:
+        parser.error("no cases selected")
     captures = []
     observed_digests = set()
     observed_tasks = set()

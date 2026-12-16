@@ -1,0 +1,14 @@
+{
+  "CL-02": {
+    "restricted_power": "165\\s*(?:w\\b|瓦)",
+    "arguments": {
+      "model": ["小米17 Pro", "Xiaomi 17 Pro", "xiaomi-17-pro"],
+      "accessory": ["PB2165", "小米充电宝 20000 165W"]
+    },
+    "sources": [
+      {"role": "phone", "subject": "(?:小米|xiaomi)\\s*17\\s*pro", "url": "https://www.mi.com/prod/xiaomi-17-pro/specs"},
+      {"role": "accessory", "subject": "pb2165|充电宝", "url": "https://www.mi.com/xiaomi-power-bank-2w/specs"}
+    ],
+    "required_terms": ["120\\s*w", "45\\s*w", "22\\.5\\s*w", "(?:双口|组合|合计).{0,12}165\\s*w", "无法确认|待核实"]
+  }
+}

@@ -1,0 +1,127 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Modified for SpecAgent.
+ */
+
+package io.github.qyl66.specagent.agent.tool;
+
+import java.text.Normalizer;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Guarded storefront turns keep model answer tokens off SSE until a grounded answer is selected. */
+public enum StorefrontAnswerPolicy {
+    STANDARD, PAIRING, CHARGING_HAZARD, AMBIGUOUS_TRIM, QUICK_REPAIR;
+
+    public static final String USER_TURNS_META = "io.github.qyl66.specagent/user_turns";
+    public static final String PAIR_EVIDENCE_META = "io.github.qyl66.specagent/charging_evidence";
+    public static final String QUICK_REPAIR_VERIFIED_META = "io.github.qyl66.specagent/quick_repair_verified";
+    public static final String QUICK_REPAIR_URL = "https://www.mi.com/service/quick-repair";
+    private static final Pattern QUICK_REPAIR_REQUEST = Pattern.compile("快修|快速维修|(?:一|1)\\s*小时.{0,4}(?:修好|修完)");
+    private static final Pattern OTHER_POLICY = Pattern.compile(
+            "售后进度|申请售后|退货|退款|换货|价保|优惠券|演示|本项目|(?:不是|不问|不用|不要|不查)(?:问|查|说)?(?:的是)?快修");
+    private static final Pattern CHARGING = Pattern.compile("充|功率|配件|瓦|\\d\\s*w(?![a-z])|换(?:了.{0,3})?线|插线|适配器|换头|pb\\d|plm\\d|usb", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HAZARD = Pattern.compile("(?:又|明显|异常|严重|很)?(?:发烫|过热|异常发热|烫手)|鼓包|焦味|冒烟");
+    private static final Pattern NEGATIVE_HAZARD = Pattern.compile("(?:没有|并无|无|不)(?:明显|异常)?(?:发热|发烫|过热|烫手|鼓包|焦味|冒烟)");
+    private static final Pattern PAIR = Pattern.compile("兼容|搭配|适配|实测|协商|配.{0,18}(?:充|能|跑|满|功率)|用.{0,16}(?:能|给|跑|满)|能(?:否|不能|跑|到|满)|跑.{0,4}(?:瓦|w|满|速)|满速|给.{0,16}充", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CONVERSATION_RECAP = Pattern.compile(
+            "^\\s*(?:请\\s*)?(?:只|仅)(?:回顾|总结|根据|基于)(?:本次|这次|当前|本轮|这段|这一轮)(?:会话|对话|聊天|交流)");
+    private static final Pattern FRESH_LOOKUP = Pattern.compile("(?:重新|另行|现在|再帮我|再|顺便).{0,5}(?:查|核对|核验|实测)");
+    private static final Pattern ACCESSORY_MENTION = Pattern.compile(
+            "(?<![a-z0-9])(?:pb|plm)\\s*\\d{2,}[a-z]*(?![a-z0-9])|(?:两万|2\\s*万|20000)\\s*(?:mah\\s*)?165\\s*(?:w(?![a-z])|瓦)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PHONE_MENTION = Pattern.compile(
+            "(?:小米|红米|xiaomi|redmi)\\s*(?:k\\s*)?\\d{1,3}(?:\\s*(?:pro(?:\\s*max)?+|ultra|max|标准版|普通款))?+"
+                    + "(?![a-z0-9]|\\s*(?:系列|全系|顶配))", Pattern.CASE_INSENSITIVE);
+
+    public static StorefrontAnswerPolicy detect(List<String> newestFirst) {
+        if (newestFirst.isEmpty()) {
+            return STANDARD;
+        }
+        String latest = normalize(newestFirst.get(0));
+        if ((CHARGING.matcher(latest).find() || latest.contains("手机"))
+                && HAZARD.matcher(NEGATIVE_HAZARD.matcher(latest).replaceAll("")).find()) {
+            return CHARGING_HAZARD;
+        }
+        if (QUICK_REPAIR_REQUEST.matcher(latest).find() && !OTHER_POLICY.matcher(latest).find()) {
+            return QUICK_REPAIR;
+        }
+        if (latest.contains("顶配") && latest.matches(".*(?:比较|对比|各|和|与).*")
+                && !latest.matches("(?i).*(?:pro|ultra|max|存储配置|最高存储|[0-9]+\\s*[gt]b).*")) {
+            return AMBIGUOUS_TRIM;
+        }
+        if (isConversationRecap(latest)) {
+            return STANDARD;
+        }
+        if (pairing(latest) || (latest.length() <= 40 && newestFirst.size() > 1
+                && !latest.matches(".*(?:换个问题|另外|再问|价格|库存|哪个好|屏幕|相机|优惠|售后|订单).*")
+                && pairing(normalize(newestFirst.get(1))))) {
+            return PAIRING;
+        }
+        return STANDARD;
+    }
+
+    private static boolean pairing(String value) {
+        return CHARGING.matcher(value).find() && PAIR.matcher(value).find();
+    }
+
+    public static boolean isConversationRecap(String text) {
+        return CONVERSATION_RECAP.matcher(text).find() && !FRESH_LOOKUP.matcher(text).find();
+    }
+
+    private static String normalize(String value) {
+        return Normalizer.normalize(value, Normalizer.Form.NFKC);
+    }
+
+    public String safeAnswer(String verified, String modelText, String latestUserTurn) {
+        if (this == CHARGING_HAZARD) {
+            return "请停止给手机充电，联系小米官方售后或授权维修中心检测。";
+        }
+        if (this == AMBIGUOUS_TRIM) {
+            return "你说的「顶配」是指同一机型的高存储配置，还是该系列定位更高的另一款手机？请确认具体型号，我再比较。";
+        }
+        if (this == QUICK_REPAIR) {
+            return verified == null
+                    ? "本次未取得可核对的快修规则。请在[小米官方快修入口](" + QUICK_REPAIR_URL + ")核验适用条件和可约时段。"
+                    : verified;
+        }
+        if (verified != null) {
+            return verified;
+        }
+        String latest = latestUserTurn == null ? "" : normalize(latestUserTurn);
+        boolean phoneMentioned = PHONE_MENTION.matcher(latest).find();
+        boolean accessoryMentioned = ACCESSORY_MENTION.matcher(latest).find();
+        if (phoneMentioned != accessoryMentioned) {
+            return clarification(accessoryMentioned);
+        }
+        if (phoneMentioned) {
+            return "暂未取得这组搭配的可核对证据。具体机型的实际协商功率待核实，请以官方规格或实测结果为准。";
+        }
+        if (modelText != null && modelText.length() <= 160 && modelText.matches("(?s).*[？?]\\s*$")) {
+            boolean phone = modelText.matches("(?s).*(?:手机|机型).*(?:型号|哪[款个台]).*");
+            boolean accessory = modelText.matches("(?s).*(?:配件|充电宝|充电器|车充|无线充).*(?:型号|哪[款个]).*");
+            if (phone != accessory) {
+                return clarification(phone);
+            }
+        }
+        return "暂未取得可核对的配对证据。请提供这次的具体手机和充电配件型号，或稍后重试。";
+    }
+
+    private static String clarification(boolean needsPhone) {
+        return needsPhone ? "请确认本次要核对的手机具体型号。" : "请确认本次要核对的充电配件具体型号。";
+    }
+}

@@ -29,6 +29,8 @@ import io.github.qyl66.specagent.rag.service.ConversationGroupService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -39,6 +41,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class StreamChatEventHandlerTest {
@@ -119,5 +122,24 @@ class StreamChatEventHandlerTest {
         verify(memoryService).append(eq("c-1"), eq(USER_ID), interrupted.capture());
         assertThat(interrupted.getValue().getContent()).isEqualTo("已生成的内容");
         assertThat(interrupted.getValue().getMessageStatus()).isEqualTo(ChatMessage.MessageStatus.INTERRUPTED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"   ", "```", "```markdown\n```"})
+    void shouldNotCompleteOrPersistFormattingWithoutAnAnswer(String body) {
+        ConversationMemoryService memory = mock(ConversationMemoryService.class);
+        StreamTaskManager tasks = mock(StreamTaskManager.class);
+        SseEmitter emitter = mock(SseEmitter.class);
+        StreamChatEventHandler handler = new StreamChatEventHandler(StreamChatHandlerParams.builder()
+                .emitter(emitter).conversationId("c-1").taskId("t-1").modelProperties(new AIModelProperties())
+                .memoryService(memory).conversationGroupService(mock(ConversationGroupService.class)).taskManager(tasks).build());
+
+        handler.onThinking("已开始检索");
+        handler.onContent(body);
+        handler.onComplete();
+
+        verifyNoInteractions(memory);
+        verify(tasks).unregister("t-1");
+        verify(emitter).completeWithError(any());
     }
 }

@@ -80,6 +80,8 @@ public interface AgentConversationService {
      */
     List<AgentMessageVO> listMessages(String conversationId, String userId);
 
+    List<String> recentUserTexts(String conversationId, String userId);
+
     /**
      * 手动改标题，空白标题拒绝
      */

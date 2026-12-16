@@ -321,6 +321,17 @@ public class AgentConversationServiceImpl implements AgentConversationService {
     }
 
     @Override
+    public List<String> recentUserTexts(String conversationId, String userId) {
+        return messageMapper.selectList(Wrappers.lambdaQuery(AgentMessageDO.class)
+                        .select(AgentMessageDO::getContent)
+                        .eq(AgentMessageDO::getConversationId, conversationId)
+                        .eq(AgentMessageDO::getUserId, userId)
+                        .eq(AgentMessageDO::getRole, "user")
+                        .orderByDesc(AgentMessageDO::getId).last("LIMIT 6"))
+                .stream().map(AgentMessageDO::getContent).filter(StrUtil::isNotBlank).toList();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(String conversationId, String userId) {
         Runnable releaseLock = runGate.acquireConversation(userId, conversationId);

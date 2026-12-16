@@ -1,8 +1,14 @@
-﻿param([string]$Username = 'admin', [string]$Snapshot, [System.Security.SecureString]$Password)
+﻿param([string]$Username = 'admin', [string]$Snapshot, [System.Security.SecureString]$Password,
+      [ValidateSet('Structure','Upload','Index','Finalize')][string]$Through = 'Finalize',
+      [ValidateRange(1024,65535)][int]$ApiPort = 29090,
+      [ValidatePattern('^[a-z][a-z0-9_-]{1,62}$')][string]$Collection = 'store-agent-catalog',
+      [string]$KnowledgeBaseName = '小米商城公开资料',
+      [string]$ComposeProject, [string]$ReviewEnvFile, [string]$EvidenceDirectory)
 . (Join-Path $PSScriptRoot 'Local-Environment.ps1')
+Set-StoreCatalogReviewTarget $ComposeProject $ReviewEnvFile $EvidenceDirectory
 
 $ErrorActionPreference = 'Stop'
-$base = 'http://127.0.0.1:29090/api/specagent'
+$base = "http://127.0.0.1:$ApiPort/api/specagent"
 
 function Unwrap($result, [string]$action) {
     if ($result.code -ne '0') { throw "$action failed: $($result.message)" }
@@ -44,6 +50,15 @@ function Upload-DemoDocument([System.IO.FileInfo]$file, [string]$kbId, [string]$
     }
 }
 
+function Save-ImportStatus([string]$Phase, [int]$Prepared = 0, [int]$Retired = 0) {
+    $state = [ordered]@{ collection = $Collection; phase = $Phase; manifest = [IO.Path]::GetFileName($manifestPath);
+        preparedDocuments = $Prepared; retiredDocuments = $Retired; updatedAt = [DateTimeOffset]::UtcNow.ToString('o') }
+    $temporaryStatus = "$statusPath.tmp"
+    [IO.File]::WriteAllText($temporaryStatus, ($state | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $temporaryStatus -Destination $statusPath -Force
+    Write-Host "Catalogue import checkpoint $Phase - $statusPath"
+}
+
 Add-Type -AssemblyName System.Net.Http
 $secure = if ($Password) { $Password } else { Read-Host 'SpecAgent administrator password' -AsSecureString }
 $lock = $null
@@ -57,15 +72,20 @@ try {
     }
     if ($login.role -ne 'admin' -or -not $login.token) { throw 'An administrator account is required.' }
     $headers = @{ Authorization = $login.token }
-    $collection = 'store-agent-catalog'
-    $name = '小米商城公开资料'
-    $page = Call-Api 'Get' ('/knowledge-base?size=100&name=' + [uri]::EscapeDataString($name)) $null $headers
-    $kb = @($page.records | Where-Object { $_.collectionName -eq $collection } | Select-Object -First 1)
+    $page = Call-Api 'Get' ('/knowledge-base?size=100&name=' + [uri]::EscapeDataString($KnowledgeBaseName)) $null $headers
+    $kb = @($page.records | Where-Object { $_.collectionName -eq $Collection } | Select-Object -First 1)
     $kbId = if ($kb.Count) { $kb[0].id } else {
-        Call-Api 'Post' '/knowledge-base' @{ name = $name; collectionName = $collection; embeddingModel = 'qwen-emb-8b' } $headers
+        Call-Api 'Post' '/knowledge-base' @{ name = $KnowledgeBaseName; collectionName = $Collection; embeddingModel = 'qwen-emb-8b' } $headers
     }
-    $demoDir = Join-Path $LogsDir ('catalog-documents-' + [guid]::NewGuid().ToString('N'))
-    & (Join-Path $PSScriptRoot 'Import-StoreCatalog.ps1') -Snapshot $Snapshot -DocumentsDirectory $demoDir
+    $runId = [guid]::NewGuid().ToString('N')
+    $demoDir = Join-Path $LogsDir "catalog-documents-$runId"
+    $statusPath = Join-Path $LogsDir "catalogue-index-status-$runId.json"
+    $manifestPath = Join-Path $LogsDir "catalogue-version-$runId.json"
+    & (Join-Path $PSScriptRoot 'Import-StoreCatalog.ps1') -Snapshot $Snapshot -DocumentsDirectory $demoDir `
+        -VersionManifestPath $manifestPath -ComposeProject $ComposeProject -ReviewEnvFile $ReviewEnvFile `
+        -EvidenceDirectory $EvidenceDirectory
+    Save-ImportStatus 'structure_committed'
+    if ($Through -eq 'Structure') { return }
 
     $records = @()
     for ($current = 1; ; $current++) {
@@ -75,6 +95,7 @@ try {
     }
     $pending = @()
     $superseded = @()
+    $prepared = @()
     foreach ($file in Get-ChildItem -LiteralPath $demoDir -Filter 'store-*.md' -File) {
         $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.Substring(0, 16).ToLowerInvariant()
         $expectedName = $file.BaseName + '.' + $digest + '.md'
@@ -85,8 +106,13 @@ try {
         if (-not $doc) { $doc = $sameContent | Select-Object -First 1 }
         if (-not $doc) { $doc = Upload-DemoDocument $file $kbId $login.token }
         $superseded += @($versions | Where-Object { $_.id -ne $doc.id -and $_.status -ne 'running' })
+        $prepared += $doc
+    }
+    Save-ImportStatus 'documents_uploaded' $prepared.Count
+    if ($Through -eq 'Upload') { return }
+    foreach ($doc in $prepared) {
         if ($doc.status -eq 'success' -and $doc.chunkCount -gt 0) {
-            Write-Host "Already indexed: $expectedName"
+            Write-Host "Already indexed: $($doc.docName)"
             continue
         }
         if ($doc.status -ne 'running') {
@@ -107,9 +133,12 @@ try {
         if ($pending.Count) { Start-Sleep -Seconds 2 }
     }
     if ($pending.Count) { throw 'Indexing is still running. Check the console or run this script again later.' }
+    Save-ImportStatus 'index_verified' $prepared.Count
+    if ($Through -eq 'Index') { return }
     foreach ($old in $superseded) {
         Call-Api 'Delete' "/knowledge-base/docs/$($old.id)" $null $headers | Out-Null
     }
+    Save-ImportStatus 'finalized' $prepared.Count $superseded.Count
     Write-Host 'The SpecAgent catalogue is indexed.'
 } finally {
     if ($lock) {

@@ -21,13 +21,18 @@ package io.github.qyl66.specagent.agent.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import java.util.List;
+import java.util.Map;
+
 /**
  * SSE block 事件的工具载荷，kind 为 tool；状态与落库块同名同值，result 和 ok 仅终态时携带
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AgentToolProgress(String kind, String toolCallId, String name, String displayName, String status,
                                 String result, Boolean ok, String at, String batchId, Integer callIndex,
-                                Long startedAt, Long endedAt, Long durationMs, String durationSource) {
+                                Long startedAt, Long endedAt, Long durationMs, String durationSource,
+                                List<AgentSource> sources, Map<String, String> catalogueEvidence,
+                                String loadedSkillBodySha256) {
 
     /**
      * 从块投影，SSE 与落库同源，避免刷新前后出现两个不同的数
@@ -36,7 +41,7 @@ public record AgentToolProgress(String kind, String toolCallId, String name, Str
         return new AgentToolProgress(AgentBlock.KIND_TOOL, block.getToolCallId(), block.getName(), block.getDisplayName(),
                 block.getStatus(), block.getResult(), ok(block.getStatus()), block.getAt(), block.getBatchId(),
                 block.getCallIndex(), block.getStartedAt(), block.getEndedAt(), block.getDurationMs(),
-                block.getDurationSource());
+                block.getDurationSource(), block.getSources(), block.getCatalogueEvidence(), block.getLoadedSkillBodySha256());
     }
 
     /**

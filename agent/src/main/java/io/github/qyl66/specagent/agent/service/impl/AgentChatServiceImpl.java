@@ -40,6 +40,7 @@ import io.github.qyl66.specagent.framework.exception.ClientException;
 import io.github.qyl66.specagent.framework.web.SseEmitterSender;
 import io.github.qyl66.specagent.framework.web.StreamTaskManager;
 import io.github.qyl66.specagent.agent.tool.AgentMcpMeta;
+import io.github.qyl66.specagent.agent.tool.StorefrontAnswerPolicy;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -144,6 +145,10 @@ public class AgentChatServiceImpl implements AgentChatService {
         // 必须先于本轮发言入库：首次纳入长期记忆时后台游标停在已有发言上，本轮发言才不会被划进历史
         memoryLearner.ensureCursor(userId);
         String questionMessageId = conversationService.addUserMessage(conversationId, userId, question);
+        List<String> userTurns = conversationService.recentUserTexts(conversationId, userId);
+        if (userTurns.isEmpty()) {
+            userTurns = List.of(question);
+        }
 
         launchStream(new UserMessage(question), activeAgent, RunScope.builder()
                 .emitter(emitter)
@@ -152,6 +157,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                 .taskId(taskId)
                 .title(title)
                 .replyToMessageId(questionMessageId)
+                .userTurns(userTurns)
                 .releaseGate(releaseGate)
                 .build());
     }
@@ -298,6 +304,9 @@ public class AgentChatServiceImpl implements AgentChatService {
                 .title(scope.title())
                 .replyToMessageId(scope.replyToMessageId())
                 .clock(clock)
+                .answerPolicy(scope.userTurns() == null ? StorefrontAnswerPolicy.STANDARD
+                        : StorefrontAnswerPolicy.detect(scope.userTurns()))
+                .latestUserTurn(scope.userTurns() == null || scope.userTurns().isEmpty() ? null : scope.userTurns().get(0))
                 .facts(facts)
                 .build();
     }
@@ -327,6 +336,9 @@ public class AgentChatServiceImpl implements AgentChatService {
         runtimeContext.put(AgentTraceContextKeys.TASK_ID, scope.taskId());
         runtimeContext.put(AgentTraceContextKeys.REPLY_TO_MESSAGE_ID, scope.replyToMessageId());
         runtimeContext.put(AgentTraceContextKeys.CONFIRM_MESSAGE_ID, scope.confirmMessageId());
+        if (scope.userTurns() != null) {
+            runtimeContext.put(StorefrontAnswerPolicy.USER_TURNS_META, scope.userTurns());
+        }
         return runtimeContext;
     }
 
@@ -336,7 +348,7 @@ public class AgentChatServiceImpl implements AgentChatService {
     @Builder
     private record RunScope(SseEmitter emitter, String userId, String conversationId,
                             String taskId, String title, String replyToMessageId, String confirmMessageId,
-                            boolean confirmApproved, Runnable releaseGate) {
+                            boolean confirmApproved, Runnable releaseGate, List<String> userTurns) {
     }
 
     /**

@@ -23,6 +23,7 @@ import io.github.qyl66.specagent.agent.dto.AgentBlock;
 import io.github.qyl66.specagent.agent.dto.AgentCompletionPayload;
 import io.github.qyl66.specagent.agent.dto.AgentConfirmField;
 import io.github.qyl66.specagent.agent.dto.AgentMessageDelta;
+import io.github.qyl66.specagent.agent.dto.AgentSource;
 import io.github.qyl66.specagent.agent.dto.AgentTextBlockSeal;
 import io.github.qyl66.specagent.agent.dto.AgentToolProgress;
 import io.github.qyl66.specagent.agent.service.AgentConversationService;
@@ -30,6 +31,7 @@ import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.McpToolBinding;
 import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.ResolvedCatalog;
 import io.github.qyl66.specagent.agent.tool.AgentMcpClients.RemoteTool;
 import io.github.qyl66.specagent.agent.tool.AgentToolExecutionFacts;
+import io.github.qyl66.specagent.agent.tool.StorefrontAnswerPolicy;
 import io.github.qyl66.specagent.agent.tool.AgentToolExecutionFacts.ToolBatchFact;
 import io.github.qyl66.specagent.framework.web.SseEmitterSender;
 import io.github.qyl66.specagent.framework.web.StreamTaskManager;
@@ -105,6 +107,58 @@ class AgentStreamEventBridgeTest {
         clock = new MovableClock();
         facts = new AgentToolExecutionFacts(TASK_ID, clock);
         bridge = newBridge();
+    }
+
+    @Test
+    void neverStreamsUnguardedPairingDraftOrHazardAdvice() {
+        var guarded = newBridge(new ResolvedCatalog("知识库", null, List.of(), List.of(), List.of()),
+                StorefrontAnswerPolicy.PAIRING);
+        guarded.onEvent(new ThinkingBlockDeltaEvent(REASON_ID, "b1", "预估可跑满 165 W"));
+        guarded.onEvent(new TextBlockDeltaEvent(REASON_ID, "b2", "这台手机可以跑满 165 W"));
+        verify(sender, never()).sendEvent(eq("message"), any());
+        String evidence = "只有系列级证据。具体配对的实际功率未确认。";
+        facts.recordGuardedStoreAnswer(StorefrontAnswerPolicy.PAIRING, evidence);
+        guarded.onComplete();
+        assertThat(capturedContent()).isEqualTo(evidence);
+        assertThat(capturedThinking()).isNullOrEmpty();
+        verify(sender).sendEvent("message", new AgentMessageDelta("answer", evidence));
+    }
+
+    @Test
+    void persistsOnlyTheVerifiedQuickRepairResponse() {
+        var guarded = newBridge(new ResolvedCatalog("知识库", null, List.of(), List.of(), List.of()),
+                StorefrontAnswerPolicy.QUICK_REPAIR);
+        guarded.onEvent(new TextBlockDeltaEvent(REASON_ID, "repair", "官方保证一小时，进液一定不受理。"));
+        verify(sender, never()).sendEvent(eq("message"), any());
+
+        String evidence = "以保内等适用条件和官方入口显示为准。";
+        facts.recordGuardedStoreAnswer(StorefrontAnswerPolicy.QUICK_REPAIR, evidence);
+        guarded.onComplete();
+
+        assertThat(capturedContent()).isEqualTo(evidence);
+        verify(sender).sendEvent("message", new AgentMessageDelta("answer", evidence));
+    }
+
+    @Test
+    void quickRepairFallsBackUnlessItsOwnPolicyWasVerified() {
+        var guarded = newBridge(new ResolvedCatalog("知识库", null, List.of(), List.of(), List.of()),
+                StorefrontAnswerPolicy.QUICK_REPAIR);
+        facts.recordGuardedStoreAnswer(StorefrontAnswerPolicy.PAIRING, "配件功率回复");
+        guarded.onEvent(new TextBlockDeltaEvent(REASON_ID, "repair", "官方保证一小时"));
+        guarded.onComplete();
+
+        assertThat(capturedContent()).contains("未取得可核对的快修规则", StorefrontAnswerPolicy.QUICK_REPAIR_URL)
+                .doesNotContain("配件功率回复", "保证一小时");
+    }
+
+    @Test
+    void unsupportedHazardTurnHasNoModelGeneratedTroubleshootingSteps() {
+        var guarded = newBridge(new ResolvedCatalog("知识库", null, List.of(), List.of(), List.of()),
+                StorefrontAnswerPolicy.CHARGING_HAZARD);
+        guarded.onEvent(new ToolResultEndEvent(ACT_ID, "failed", "store_support", ToolResultState.ERROR));
+        guarded.onEvent(new TextBlockDeltaEvent(REASON_ID, "b2", "换头继续充电半小时"));
+        guarded.onComplete();
+        assertThat(capturedContent()).contains("停止", "售后").doesNotContain("继续", "半小时");
     }
 
     @Test
@@ -487,7 +541,22 @@ class AgentStreamEventBridgeTest {
      * SSE 终态帧与落库同源
      */
     @Test
+    void shouldKeepOfficialSourcesIdenticalInStreamAndHistory() {
+        var source = new AgentSource("机型官方规格", "https://www.mi.com/test-specs", "2026-11-20");
+        bridge.onEvent(new ToolCallStartEvent(REASON_ID, "call-1", "store_product"));
+        facts.recordSources("call-1", List.of(source));
+        bridge.onEvent(new ToolResultEndEvent(ACT_ID, "call-1", "store_product", ToolResultState.SUCCESS));
+        bridge.onComplete();
+
+        assertThat(capturedBlocks()).singleElement().satisfies(block ->
+                assertThat(block.getSources()).containsExactly(source));
+        assertThat(capturedToolEvents()).last().satisfies(frame ->
+                assertThat(frame.sources()).containsExactly(source));
+    }
+
+    @Test
     void shouldSendSameCorrelationFieldsAsPersisted() {
+        facts.recordCatalogueEvidence("call-1", Map.of("level", "series_only", "phoneVersion", "a".repeat(64)));
         bridge.onEvent(new ToolCallStartEvent(REASON_ID, "call-1", "leave_submit"));
         clock.advance(4_000);
         ToolBatchFact batch = beginBatch("call-1");
@@ -504,7 +573,9 @@ class AgentStreamEventBridgeTest {
         assertThat(last).isEqualTo(new AgentToolProgress("tool", block.getToolCallId(), block.getName(),
                 block.getDisplayName(), block.getStatus(), block.getResult(), true, block.getAt(),
                 block.getBatchId(), block.getCallIndex(), block.getStartedAt(), block.getEndedAt(),
-                block.getDurationMs(), block.getDurationSource()));
+                block.getDurationMs(), block.getDurationSource(), block.getSources(), block.getCatalogueEvidence(),
+                block.getLoadedSkillBodySha256()));
+        assertThat(last.catalogueEvidence()).containsEntry("phoneVersion", "a".repeat(64));
     }
 
     /**
@@ -758,6 +829,10 @@ class AgentStreamEventBridgeTest {
     }
 
     private AgentStreamEventBridge newBridge(ResolvedCatalog catalog) {
+        return newBridge(catalog, StorefrontAnswerPolicy.STANDARD);
+    }
+
+    private AgentStreamEventBridge newBridge(ResolvedCatalog catalog, StorefrontAnswerPolicy policy) {
         return AgentStreamEventBridge.builder()
                 .runHandle(new AgentRunHandle(TASK_ID, sender, taskManager, facts, null))
                 .conversationService(conversationService)
@@ -768,6 +843,7 @@ class AgentStreamEventBridgeTest {
                 .replyToMessageId("m-3003")
                 .clock(clock)
                 .facts(facts)
+                .answerPolicy(policy)
                 .build();
     }
 

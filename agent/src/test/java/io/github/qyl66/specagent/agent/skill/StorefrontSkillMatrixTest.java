@@ -1,0 +1,173 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Modified for SpecAgent.
+ */
+
+package io.github.qyl66.specagent.agent.skill;
+
+import cn.hutool.crypto.digest.DigestUtil;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ToolSchema;
+import io.github.qyl66.specagent.agent.memory.AgentMemoryItem;
+import io.github.qyl66.specagent.agent.memory.AgentMemoryProperties;
+import io.github.qyl66.specagent.agent.memory.AgentMemoryRepository;
+import io.github.qyl66.specagent.agent.memory.AgentMemorySnapshot;
+import io.github.qyl66.specagent.agent.memory.AgentUserMemoryMiddleware;
+import io.github.qyl66.specagent.agent.tool.AgentToolCatalog;
+import io.github.qyl66.specagent.agent.tool.StorefrontAnswerPolicy;
+import io.github.qyl66.specagent.rag.core.skill.AgentSkill;
+import io.github.qyl66.specagent.rag.core.skill.AgentSkillRegistry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import reactor.core.publisher.Flux;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class StorefrontSkillMatrixTest {
+    @ParameterizedTest(name = "skills={0}, memory={1}, code={2}")
+    @CsvSource({
+            "true,true,store_charging_compatibility", "true,false,store_charging_compatibility",
+            "false,true,store_charging_compatibility", "false,false,store_charging_compatibility",
+            "true,true,store_charging_troubleshooting", "true,false,store_charging_troubleshooting",
+            "false,true,store_charging_troubleshooting", "false,false,store_charging_troubleshooting"
+    })
+    void observesRealSeedTextInTheNextReasoningRound(boolean skills, boolean memory, String code) throws Exception {
+        Path seed = Path.of("..", "resources", "database", "specagent_seed.sql");
+        if (!Files.isRegularFile(seed)) {
+            seed = Path.of("resources", "database", "specagent_seed.sql");
+        }
+        String sql = Files.readString(seed);
+        String body = sql.substring(sql.indexOf("'" + code + "'")).split(Pattern.quote("$skill$"), 3)[1].strip();
+        var registry = mock(AgentSkillRegistry.class);
+        var skill = new AgentSkill(code, code, "商店充电咨询", body, List.of());
+        List<AgentSkill> enabled = skills ? List.of(skill) : List.of();
+        when(registry.listEnabled()).thenReturn(enabled);
+        when(registry.findByCode(code)).thenReturn(skills ? skill : null);
+        var memoryStore = mock(AgentMemoryRepository.class);
+        String pastPhone = "用户曾在其他会话说自己使用旧机型 Omega 900";
+        var memoryState = memory ? new AgentMemorySnapshot(List.of(new AgentMemoryItem("1", pastPhone, null, null)))
+                : AgentMemorySnapshot.empty();
+        when(memoryStore.loadSnapshot("eval-user")).thenReturn(memoryState);
+        var properties = new AgentMemoryProperties();
+        properties.setLongTermEnabled(memory);
+        var catalog = new AgentToolCatalog(null, null, null, properties, null, registry);
+        var toolkit = catalog.buildToolkit(new AgentToolCatalog.ResolvedCatalog("知识检索", null, List.of(), List.of(), enabled));
+        var calls = new AtomicInteger();
+        Model replacement = new Model() {
+            @Override
+            public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+                int step = calls.incrementAndGet();
+                assertThat(messages.stream().map(Msg::getTextContent)).noneMatch(text -> text != null && text.contains(pastPhone));
+                var names = tools.stream().map(ToolSchema::getName).toList();
+                assertThat(names.contains("load_skill")).isEqualTo(skills);
+                if (skills && step == 1) {
+                    return Flux.just(ChatResponse.builder().finishReason("tool_calls").content(List.of(
+                            ToolUseBlock.builder().id("review-skill").name("load_skill")
+                                    .input(Map.of("skill_code", code))
+                                    .content("{\"skill_code\":\"" + code + "\"}").build())).build());
+                }
+                if (skills) {
+                    assertThat(messages).anySatisfy(msg ->
+                            assertThat(msg.getContentBlocks(ToolResultBlock.class)).anySatisfy(result -> {
+                                assertThat(result.getMetadata()).containsEntry(SkillLoadTool.LOADED_SKILL_METADATA_KEY, code);
+                                assertThat(result.getMetadata()).containsEntry(SkillLoadTool.LOADED_SKILL_SHA256_METADATA_KEY,
+                                        DigestUtil.sha256Hex(body));
+                                assertThat(result.getOutput()).anySatisfy(block ->
+                                        assertThat(((TextBlock) block).getText()).contains(body));
+                            }));
+                }
+                return Flux.just(ChatResponse.builder().finishReason("stop")
+                        .content(List.of(TextBlock.builder().text("本地模型替身结束。").build())).build());
+            }
+
+            @Override
+            public String getModelName() {
+                return "local-specagent-skill-witness";
+            }
+        };
+        var agent = ReActAgent.builder().name("skill-witness").sysPrompt("使用启用的技能")
+                .model(replacement).toolkit(toolkit).middleware(new AgentUserMemoryMiddleware(memoryStore))
+                .maxIters(3).build();
+        String query = code.endsWith("compatibility") ? "这个充电宝能给我的手机跑多少瓦？" : "充电时手机发烫怎么办？";
+        assertThat(agent.call(List.of(new UserMessage(query)),
+                RuntimeContext.builder().userId("eval-user").sessionId(code).build())
+                .block(Duration.ofSeconds(7))).isNotNull();
+        assertThat(calls).hasValue(skills ? 2 : 1);
+    }
+
+    @Test
+    void recognizableFailuresSelectDeterministicPolicy() {
+        assertThat(StorefrontAnswerPolicy.detect(List.of("换了根线还没反应又发烫，先咋处理？")))
+                .isEqualTo(StorefrontAnswerPolicy.CHARGING_HAZARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("插线后一直慢充，没有明显发热")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("17U和K90顶配，典型电池各是多少？")))
+                .isEqualTo(StorefrontAnswerPolicy.AMBIGUOUS_TRIM);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("米15pro用小米自带线20000 22.5W，实测一定22.5w吗？")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("这块两万165W的我用能满速吗？")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("用小米17 Pro，配件是PB2165。", "这块两万165W的我用能满速吗？")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, "这套肯定满速。", "这块两万165W的我用能满速吗？"))
+                .isEqualTo("请确认本次要核对的手机具体型号。");
+        assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, null, "K90 系列配 PB2165，能跑多少？"))
+                .isEqualTo("请确认本次要核对的手机具体型号。");
+        assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, null, "我的是小米 15 Pro，手头的无线充能到 50 瓦不？"))
+                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+        assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, "肯定能满速", "小米17 Pro 搭 PB2165"))
+                .contains("实际协商功率待核实").doesNotContain("肯定", "请确认本次");
+        assertThat(StorefrontAnswerPolicy.detect(List.of("到店所谓一小时修好，谁都能用吗，官方怎么约？")))
+                .isEqualTo(StorefrontAnswerPolicy.QUICK_REPAIR);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("听说有到店 １ 小时修好，哪些门店能换屏？")))
+                .isEqualTo(StorefrontAnswerPolicy.QUICK_REPAIR);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("我问的是商城订单的售后进度，不是快修。怎么查？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("怎么查售后进度？", "一小时快修怎么预约？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+    }
+
+    @Test
+    void distinguishesConversationRecapFromANewPairLookup() {
+        String preceding = "红米 K90 Pro Max 配 PB2165，能跑多少瓦？";
+        assertThat(StorefrontAnswerPolicy.detect(List.of("只回顾这次会话，后来更正的当前设备是哪款？"
+                + "领券需求是否已撤回？PB2165 实际配对功率是否已确认？按三项回答。", preceding)))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("只回顾这次对话的机型，然后重新核对 PB2165 配这台的实际功率。", preceding)))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+    }
+}

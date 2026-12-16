@@ -19,6 +19,7 @@
 
 package io.github.qyl66.specagent.agent.tool;
 
+import io.github.qyl66.specagent.agent.dto.AgentSource;
 import io.github.qyl66.specagent.agent.skill.AgentSkillMaskingMiddleware;
 import io.github.qyl66.specagent.agent.tool.AgentMcpClients.RemoteTool;
 import io.github.qyl66.specagent.agent.tool.AgentToolCatalog.McpToolBinding;
@@ -34,12 +35,16 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.JsonSchema;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
+import io.modelcontextprotocol.spec.McpSchema.ToolAnnotations;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -88,6 +93,104 @@ class McpToolProxyTest {
         ArgumentCaptor<Map<String, Object>> meta = ArgumentCaptor.forClass(Map.class);
         verify(client).callTool(eq(TOOL_ID), anyMap(), meta.capture());
         assertThat(meta.getValue()).containsEntry(AgentMcpMeta.USER_ID_KEY, "2001");
+    }
+
+    @Test
+    void forwardsOnlyOfficialCatalogueSourcesOutsideTheToolText() {
+        String name = "store_product";
+        Tool definition = Tool.builder().name(name).description("商品规格")
+                .inputSchema(new JsonSchema("object", Map.of(), List.of(), null, null, null)).build();
+        McpToolProxy catalogueTool = new McpToolProxy(McpToolBinding.of(name, "商品规格", "查询商品", false,
+                new RemoteTool(definition, client)));
+        when(client.callTool(eq(name), anyMap(), anyMap())).thenReturn(Mono.just(CallToolResult.builder()
+                .content(List.of(new TextContent("商品规格")))
+                .meta(Map.of("io.github.qyl66.specagent/sources", List.of(
+                        Map.of("title", "规格页", "url", "https://www.mi.com/catalogue", "checkedOn", "2026-11-20"),
+                        Map.of("title", "无关链接", "url", "https://www.mi.com.example.org/catalogue"))))
+                .isError(false).build()));
+        var facts = new AgentToolExecutionFacts("catalogue-run", Clock.systemUTC());
+        RuntimeContext context = RuntimeContext.builder().put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts).build();
+        ToolResultBlock result = catalogueTool.callAsync(ToolCallParam.builder().runtimeContext(context)
+                .toolUseBlock(ToolUseBlock.builder().name(name).id("catalogue-call").input(Map.of()).build())
+                .input(Map.of()).build()).block();
+
+        assertThat(result).isNotNull();
+        assertThat(result.getOutput()).singleElement().isInstanceOfSatisfying(TextBlock.class,
+                text -> assertThat(text.getText()).isEqualTo("商品规格"));
+        assertThat(facts.toolFact("catalogue-call").sources()).containsExactly(
+                new AgentSource("规格页", "https://www.mi.com/catalogue", "2026-11-20"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"specagent,true,true", "external,true,false", "specagent,false,false"})
+    void sharesOnlyTheCurrentQuestionWithTheReadOnlyStorePolicy(
+            String serverName, boolean readOnly, boolean trusted) {
+        when(client.getName()).thenReturn(serverName);
+        String name = "store_policy";
+        Tool definition = Tool.builder().name(name).description("查阅商城政策")
+                .inputSchema(new JsonSchema("object", Map.of(), List.of(), null, null, null))
+                .annotations(new ToolAnnotations(null, readOnly, null, null, null, null)).build();
+        var catalogueTool = new McpToolProxy(McpToolBinding.of(name, name, null, false,
+                new RemoteTool(definition, client)));
+        when(client.callTool(eq(name), anyMap(), anyMap())).thenReturn(Mono.just(CallToolResult.builder()
+                .content(List.of(new TextContent("官方快修预约说明"))).isError(false)
+                .meta(Map.of(StorefrontAnswerPolicy.QUICK_REPAIR_VERIFIED_META, true,
+                        "io.github.qyl66.specagent/sources", List.of(Map.of("title", "快修",
+                            "url", StorefrontAnswerPolicy.QUICK_REPAIR_URL)))).build()));
+        var facts = new AgentToolExecutionFacts("policy-run", Clock.systemUTC());
+        var context = RuntimeContext.builder().put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts).build();
+        context.put(StorefrontAnswerPolicy.USER_TURNS_META, List.of("一小时快修怎么约？", "更早的会话内容"));
+        assertThat(catalogueTool.callAsync(ToolCallParam.builder().runtimeContext(context)
+                .toolUseBlock(ToolUseBlock.builder().name(name).id("policy-call").input(Map.of()).build())
+                .input(Map.of()).build()).block()).isNotNull();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> meta = ArgumentCaptor.forClass(Map.class);
+        verify(client).callTool(eq(name), anyMap(), meta.capture());
+        assertThat(meta.getValue().get(StorefrontAnswerPolicy.USER_TURNS_META))
+                .isEqualTo(trusted ? List.of("一小时快修怎么约？") : null);
+        assertThat(facts.guardedStoreAnswer(StorefrontAnswerPolicy.QUICK_REPAIR))
+                .isEqualTo(trusted ? "官方快修预约说明" : null);
+        assertThat(facts.guardedStoreAnswer(StorefrontAnswerPolicy.PAIRING)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"specagent,true,true", "external,true,false", "specagent,false,false"})
+    void sharesRecentTurnsOnlyWithTheConfiguredReadOnlyCatalogue(
+            String serverName, boolean readOnly, boolean trusted) {
+        when(client.getName()).thenReturn(serverName);
+        String name = "store_compatibility";
+        Tool definition = Tool.builder().name(name).description("快充兼容核对")
+                .inputSchema(new JsonSchema("object", Map.of(), List.of(), null, null, null))
+                .annotations(new ToolAnnotations(null, readOnly, null, null, null, null)).build();
+        var catalogueTool = new McpToolProxy(McpToolBinding.of(name, name, null, false,
+                new RemoteTool(definition, client)));
+        when(client.callTool(eq(name), anyMap(), anyMap())).thenReturn(Mono.just(CallToolResult.builder()
+                .content(List.of(new TextContent("配件资料")))
+                .meta(Map.of(StorefrontAnswerPolicy.PAIR_EVIDENCE_META, Map.of("display", "仅有端口标称",
+                        "level", "series_only", "phone", "redmi-k90", "accessory", "pb2165",
+                        "phoneVersion", "a".repeat(64), "accessoryVersion", "b".repeat(64),
+                        "private", "must not enter SSE")))
+                .isError(false).build()));
+        var facts = new AgentToolExecutionFacts("catalogue-run", Clock.systemUTC());
+        var context = RuntimeContext.builder().put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts).build();
+        context.put(StorefrontAnswerPolicy.USER_TURNS_META, List.of("本次问红米 K90"));
+        assertThat(catalogueTool.callAsync(ToolCallParam.builder().runtimeContext(context)
+                .toolUseBlock(ToolUseBlock.builder().name(name).id("pair-call").input(Map.of()).build())
+                .input(Map.of()).build()).block()).isNotNull();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> meta = ArgumentCaptor.forClass(Map.class);
+        verify(client).callTool(eq(name), anyMap(), meta.capture());
+        assertThat(meta.getValue().containsKey(StorefrontAnswerPolicy.USER_TURNS_META)).isEqualTo(trusted);
+        assertThat(facts.guardedStoreAnswer(StorefrontAnswerPolicy.PAIRING)).isEqualTo(trusted ? "仅有端口标称" : null);
+        if (trusted) {
+            assertThat(facts.toolFact("pair-call").catalogueEvidence()).hasSize(5)
+                    .containsEntry("phoneVersion", "a".repeat(64))
+                    .doesNotContainKeys("private", "display");
+        } else {
+            assertThat(facts.toolFact("pair-call").catalogueEvidence()).isNull();
+        }
     }
 
     @Test

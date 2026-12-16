@@ -56,6 +56,12 @@ export interface AgentSession {
  */
 export type AgentDurationSource = "tool" | "batch";
 
+export interface AgentSource {
+  title: string;
+  url: string;
+  checkedOn?: string | null;
+}
+
 /**
  * 后端回放的时间线块 batchId 起五个字段是服务端计时 老数据为空即不显示耗时
  */
@@ -67,6 +73,7 @@ export interface AgentBlock {
   displayName?: string | null;
   status?: AgentBlockStatus | null;
   result?: string | null;
+  sources?: AgentSource[] | null;
   toolCallId?: string | null;
   calls?: AgentConfirmCall[] | null;
   batchId?: string | null;
@@ -87,6 +94,7 @@ export interface AgentBlockUI {
   displayName?: string;
   status?: AgentBlockStatus;
   result?: string;
+  sources?: AgentSource[];
   // 确认卡靠它认领本轮的工具块 老会话的块没有 认不到就退回旧形态
   toolCallId?: string;
   calls?: AgentConfirmCall[];
@@ -146,6 +154,7 @@ export interface AgentToolProgress {
   displayName: string;
   status: AgentToolStatus;
   result?: string | null;
+  sources?: AgentSource[] | null;
   // 只在终态有值
   ok?: boolean | null;
   at?: string | null;

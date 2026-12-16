@@ -40,19 +40,21 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Executor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-@EnabledIfEnvironmentVariable(named = "STORE_AGENT_TEST_PG_URL", matches = "jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/store_eval")
+@EnabledIfEnvironmentVariable(named = "STORE_AGENT_TEST_PG_URL", matches = "jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/store_eval(?:_[a-z0-9_]+)?")
 class PgHybridRetrievalLiveTest {
 
     @Test
     void mergesBothRealDatabaseChannelsWithoutAnElasticsearchClient() {
         String question = "PB2165给红米K90充电能不能满165W";
-        var source = new DriverManagerDataSource(System.getenv("STORE_AGENT_TEST_PG_URL"), "postgres", "");
+        var source = new DriverManagerDataSource(System.getenv("STORE_AGENT_TEST_PG_URL"), "postgres",
+                Objects.requireNonNullElse(System.getenv("STORE_AGENT_TEST_PG_PASSWORD"), ""));
         var jdbc = new JdbcTemplate(source);
         String vector = jdbc.queryForObject("SELECT embedding::text FROM t_knowledge_vector WHERE id = 'pb2165#01'", String.class);
         List<Float> vectorValues = Arrays.stream(vector.substring(1, vector.length() - 1).split(","))

@@ -2,6 +2,7 @@ import type {
   AgentBlock,
   AgentBlockUI,
   AgentConfirmStatus,
+  AgentSource,
   AgentTextBlockSeal,
   AgentToolProgress,
   AgentTurn
@@ -139,6 +140,7 @@ export function applyToolFrame(
     status: payload.status,
     // 结果只随终态帧来 pending / running 不许把已有结果清成空
     result: payload.result ?? prev?.result,
+    sources: payload.sources ?? prev?.sources,
     batchId: payload.batchId ?? prev?.batchId,
     callIndex: payload.callIndex ?? prev?.callIndex,
     startedAt: payload.startedAt ?? prev?.startedAt,
@@ -232,6 +234,7 @@ export function replayBlock(block: AgentBlock, id: number): AgentBlockUI {
     displayName: block.displayName ?? undefined,
     status: block.status ?? (block.kind === "tool" ? "done" : undefined),
     result: block.result ?? undefined,
+    sources: block.sources ?? undefined,
     toolCallId: block.toolCallId ?? undefined,
     calls: block.calls ?? undefined,
     batchId: block.batchId ?? undefined,
@@ -242,6 +245,19 @@ export function replayBlock(block: AgentBlock, id: number): AgentBlockUI {
     durationSource: block.durationSource ?? undefined,
     open: false
   };
+}
+
+export function collectAgentSources(turn: AgentTurn): AgentSource[] {
+  const sources = new Map<string, AgentSource>();
+  for (const message of turn.assistants) {
+    for (const block of message.blocks ?? []) {
+      if (block.kind !== "tool" || block.status !== "done") continue;
+      for (const source of block.sources ?? []) {
+        if (!sources.has(source.url)) sources.set(source.url, source);
+      }
+    }
+  }
+  return [...sources.values()];
 }
 
 /**

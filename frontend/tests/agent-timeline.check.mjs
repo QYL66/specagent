@@ -8,23 +8,25 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = resolve(root, ".output/agent-timeline");
 
 rmSync(outDir, { recursive: true, force: true });
-execFileSync("npx", ["tsc", "-p", "tests/tsconfig.timeline.json"], { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [resolve(root, "node_modules/typescript/bin/tsc"), "-p", "tests/tsconfig.timeline.json"],
+  { cwd: root, stdio: "inherit" });
 
 const {
   applyConfirmStatus,
   applyTextBlockSeal,
   applyToolFrame,
   buildTimelineRows,
+  collectAgentSources,
   formatDuration,
   replayBlock,
   settleToolBlocks
-} = await import(resolve(outDir, "lib/agentTimeline.js"));
+} = await import(pathToFileURL(resolve(outDir, "lib/agentTimeline.js")).href);
 
 let seq = 0;
 const ctx = { allocId: () => (seq += 1), fallbackAt: "09:41:00" };
@@ -699,6 +701,19 @@ test("耗时刻度：毫秒级的数不许显示成 0.0s 同一毫秒内收工�
   assert.equal(formatDuration(undefined), "");
   assert.equal(formatDuration(-1), "");
   assert.equal(formatDuration(Number.NaN), "");
+});
+
+test("官方出处随成功工具帧写入、回放一致，并按 URL 去重", () => {
+  const first = { title: "机型规格", url: "https://www.mi.com/test-phone", checkedOn: "2026-11-20" };
+  const other = { title: "配件规格", url: "https://www.mi.com/test-accessory" };
+  const frame = { kind: "tool", toolCallId: "a", name: "store_product", displayName: "规格",
+    status: "done", sources: [first, other] };
+  const blocks = applyToolFrame([], frame, ctx);
+  assert.deepEqual(blocks[0].sources, [first, other]);
+  const stored = replayBlock(frame, 42);
+  assert.deepEqual(stored.sources, [first, other]);
+  const failed = { ...stored, id: 43, status: "failed", sources: [{ title: "失败调用", url: "https://www.mi.com/no" }] };
+  assert.deepEqual(collectAgentSources({ assistants: [{ blocks: [...blocks, stored, failed] }] }), [first, other]);
 });
 
 let failed = 0;

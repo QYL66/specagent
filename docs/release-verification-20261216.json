@@ -1,0 +1,223 @@
+{
+  "published_evidence": "aggregate metrics",
+  "date": "2026-12-16",
+  "tests": {
+    "tests": 926,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 21
+  },
+  "catalogue_integration_checks_passed": 5,
+  "native_rag": {
+    "vector": {
+      "planned": 9,
+      "captured": 9,
+      "source_retrieved": 9,
+      "correct_with_matching_citation": 9,
+      "ttft_ms": {
+        "samples": 9,
+        "p50": 2665,
+        "p95": 3629
+      },
+      "total_ms": {
+        "samples": 9,
+        "p50": 3095,
+        "p95": 4809
+      },
+      "requests_recorded": 27,
+      "receipt_cny": "0.02144588"
+    },
+    "vector-keyword": {
+      "planned": 9,
+      "captured": 9,
+      "source_retrieved": 9,
+      "correct_with_matching_citation": 9,
+      "ttft_ms": {
+        "samples": 9,
+        "p50": 1890,
+        "p95": 3147
+      },
+      "total_ms": {
+        "samples": 9,
+        "p50": 2069,
+        "p95": 4380
+      },
+      "requests_recorded": 27,
+      "receipt_cny": "0.01379796"
+    }
+  },
+  "application_evaluation": {
+    "holdout": {
+      "planned_attempts": 42,
+      "observed_attempts": 42,
+      "acceptance_status_counts": {
+        "pass": 42
+      },
+      "cases_pass_at_least_once": 14,
+      "cases_pass_every_time": 14,
+      "ttft_ms": {
+        "samples": 54,
+        "p50": 1384.264,
+        "p95": 2679.976
+      },
+      "total_ms": {
+        "samples": 54,
+        "p50": 2055.717,
+        "p95": 3789.384
+      },
+      "receipt_cny": "0.11162352"
+    },
+    "A": {
+      "planned_attempts": 30,
+      "observed_attempts": 30,
+      "acceptance_status_counts": {
+        "pass": 11,
+        "fail": 19
+      },
+      "cases_pass_at_least_once": 4,
+      "cases_pass_every_time": 3,
+      "ttft_ms": {
+        "samples": 60,
+        "p50": 1568.524,
+        "p95": 4071.024
+      },
+      "total_ms": {
+        "samples": 60,
+        "p50": 1920.955,
+        "p95": 4456.881
+      },
+      "receipt_cny": "0.14014708"
+    },
+    "B": {
+      "planned_attempts": 30,
+      "observed_attempts": 30,
+      "acceptance_status_counts": {
+        "pass": 12,
+        "fail": 18
+      },
+      "cases_pass_at_least_once": 4,
+      "cases_pass_every_time": 4,
+      "ttft_ms": {
+        "samples": 60,
+        "p50": 1630.744,
+        "p95": 4442.162
+      },
+      "total_ms": {
+        "samples": 60,
+        "p50": 1999.562,
+        "p95": 4639.3
+      },
+      "receipt_cny": "0.15712204"
+    },
+    "D": {
+      "planned_attempts": 30,
+      "observed_attempts": 30,
+      "acceptance_status_counts": {
+        "pass": 10,
+        "fail": 20
+      },
+      "cases_pass_at_least_once": 4,
+      "cases_pass_every_time": 3,
+      "ttft_ms": {
+        "samples": 60,
+        "p50": 1862.883,
+        "p95": 4811.459
+      },
+      "total_ms": {
+        "samples": 60,
+        "p50": 1995.799,
+        "p95": 4868.415
+      },
+      "receipt_cny": "0.17190782"
+    },
+    "C": {
+      "planned_attempts": 30,
+      "observed_attempts": 30,
+      "acceptance_status_counts": {
+        "pass": 11,
+        "fail": 19
+      },
+      "cases_pass_at_least_once": 4,
+      "cases_pass_every_time": 3,
+      "ttft_ms": {
+        "samples": 60,
+        "p50": 1394.695,
+        "p95": 4518.866
+      },
+      "total_ms": {
+        "samples": 60,
+        "p50": 1770.418,
+        "p95": 4960.796
+      },
+      "receipt_cny": "0.14737160"
+    }
+  },
+  "production_window": {
+    "knowledge": {
+      "turns": 70,
+      "generations": 1
+    },
+    "mixed-extra-trim": {
+      "turns": 40,
+      "generations": 2
+    },
+    "mixed": {
+      "turns": 53,
+      "generations": 2
+    },
+    "store": {
+      "turns": 47,
+      "generations": 2
+    }
+  },
+  "recap_after_fix_generations": 4,
+  "concurrent_background_accounts_with_correct_recall": 2,
+  "matched_trimming": {
+    "mixed-small-default": {
+      "turns": 8,
+      "completed_turns": 8,
+      "median_and_p95_ms": {
+        "samples": 8,
+        "p50": 4536.469,
+        "p95": 6184.014
+      },
+      "usage": {
+        "uncached_input": 19479,
+        "cache_read": 135680,
+        "output": 8366,
+        "cache_write": 0
+      },
+      "trimming": {
+        "events": 0,
+        "reclaimed_characters": 0,
+        "affected_messages": 0,
+        "evicted_tool_results": 0
+      },
+      "receipt_cny": "0.05565660"
+    },
+    "mixed-small-extra-trim": {
+      "turns": 8,
+      "completed_turns": 8,
+      "median_and_p95_ms": {
+        "samples": 8,
+        "p50": 6510.149,
+        "p95": 8270.037
+      },
+      "usage": {
+        "uncached_input": 26087,
+        "cache_read": 218496,
+        "output": 10110,
+        "cache_write": 0
+      },
+      "trimming": {
+        "events": 2,
+        "reclaimed_characters": 2855,
+        "affected_messages": 5,
+        "evicted_tool_results": 5
+      },
+      "receipt_cny": "0.07089692"
+    }
+  },
+  "new_complete_provider_receipts": 2084,
+  "cumulative_model_cny": "3.96325342"
+}

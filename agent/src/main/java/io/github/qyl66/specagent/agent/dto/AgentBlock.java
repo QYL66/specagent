@@ -26,6 +26,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Agent 运行轨迹块：按事件顺序排列的 reasoning / answer / tool / confirm / error 片段，随消息落库
@@ -87,6 +88,13 @@ public class AgentBlock {
      * tool 结果文本，超长截断
      */
     private String result;
+
+    private List<AgentSource> sources;
+
+    /** Only public catalogue slugs, evidence level and content digests for the actual matched pair. */
+    private Map<String, String> catalogueEvidence;
+
+    private String loadedSkillBodySha256;
 
     /**
      * 供应商侧的 tool_call id，与上下文里 tool_use / tool_result 同源；端点不回时留空

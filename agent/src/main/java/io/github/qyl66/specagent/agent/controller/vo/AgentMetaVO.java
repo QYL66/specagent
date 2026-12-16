@@ -37,6 +37,7 @@ public record AgentMetaVO(
         Integer maxIters,
         List<String> capabilities,
         String toolProvider,
-        boolean mcpConfigured
+        boolean mcpConfigured,
+        List<String> mcpToolIds
 ) {
 }

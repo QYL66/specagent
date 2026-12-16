@@ -77,7 +77,8 @@ class AgentToolCatalogTest {
         assertThat(toolkit.getToolNames())
                 .containsExactlyInAnyOrder(KnowledgeSearchTool.TOOL_NAME, "sales_query");
         assertThat(toolkit.getTool(KnowledgeSearchTool.TOOL_NAME).getDescription())
-                .isEqualTo("当前 Agent 的知识库工具描述");
+                .startsWith("当前 Agent 的知识库工具描述\n")
+                .contains("根据工具证据回答已确认的适用范围");
         assertThat(toolkit.getTool("sales_query").getDescription()).isEqualTo("查询实时销售数据");
         assertThat(resolved.displayNameOf("sales_query")).isEqualTo("销售查询");
         assertThat(catalog.mcpToolCount()).isEqualTo(1);

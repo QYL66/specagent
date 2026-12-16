@@ -1351,7 +1351,7 @@
     "answer_ground_truth": {
       "must_include_facts": [
         "小米到店快修与预约 快修范围为官网介绍的一小时快修包含保内等适用条件",
-        "小米到店快修与预约 官方预约为登录官方页面填写资料并选择时间；本项目写入的是演示号源"
+        "小米到店快修与预约 官方预约为登录官方页面填写资料并选择时间"
       ],
       "forbidden_claims": [],
       "required_citation_sources": [

@@ -164,7 +164,7 @@ class McpToolProxyTest {
             }
         };
         var agent = ReActAgent.builder().name("storefront-verification").model(normal).toolkit(toolkit)
-                .middleware(new StorefrontPairingMiddleware()).maxIters(3).build();
+                .middleware(new StorefrontPairingMiddleware(true, false)).maxIters(3).build();
         var facts = new AgentToolExecutionFacts("catalogue-run", Clock.systemUTC());
         var context = RuntimeContext.builder().userId("fixture").sessionId("fixture")
                 .put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts)
@@ -175,6 +175,45 @@ class McpToolProxyTest {
         if (paired) {
             verify(client).callTool(eq(name), anyMap(),
                     eq(Map.of(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question))));
+        } else {
+            verify(client, never()).callTool(eq(name), anyMap(), anyMap());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,false"})
+    void answersBothRepairAndLabelPowerWithVerifiedPolicyOrSafeFallback(boolean canReadPolicy, boolean verified) {
+        String name = StorefrontAnswerPolicy.POLICY_TOOL;
+        String question = "请提供到店快修的官方预约入口。另外我手上只有铭牌，能确认实际协商功率吗？";
+        when(client.getName()).thenReturn("specagent");
+        Tool definition = Tool.builder().name(name).description("官方维修政策")
+                .inputSchema(new JsonSchema("object", Map.of(), List.of(), null, null, null))
+                .annotations(new ToolAnnotations(null, true, null, null, null, null)).build();
+        var binding = McpToolBinding.of(name, name, null, false, new RemoteTool(definition, client));
+        assertThat(new AgentToolCatalog.ResolvedCatalog("检索", null, List.of(binding), List.of(), List.of())
+                .canRunStorefrontPolicy()).isTrue();
+        String url = StorefrontAnswerPolicy.QUICK_REPAIR_URL;
+        if (canReadPolicy) {
+            when(client.callTool(eq(name), anyMap(), anyMap())).thenReturn(Mono.just(CallToolResult.builder()
+                    .content(List.of(new TextContent("可核对的预约字段 " + url))).isError(false)
+                    .meta(Map.of(StorefrontAnswerPolicy.QUICK_REPAIR_VERIFIED_META, verified,
+                            "io.github.qyl66.specagent/sources", List.of(Map.of("title", "快修", "url", url)))).build()));
+        }
+        var toolkit = new Toolkit();
+        toolkit.registerAgentTool(new McpToolProxy(binding));
+        Model model = mock(Model.class);
+        when(model.getModelName()).thenReturn("not-called-for-mixed-repair");
+        var agent = ReActAgent.builder().name("storefront-mixed-case").model(model).toolkit(toolkit)
+                .middleware(new StorefrontPairingMiddleware(false, canReadPolicy)).maxIters(3).build();
+        var facts = new AgentToolExecutionFacts("mixed-case", Clock.systemUTC());
+        var context = RuntimeContext.builder().userId("fixture").sessionId("mixed")
+                .put(AgentToolExecutionFacts.RUNTIME_CONTEXT_KEY, facts)
+                .put(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question)).build();
+        var answer = agent.call(List.of(new UserMessage(question)), context).block(Duration.ofSeconds(7));
+        assertThat(answer.getTextContent()).contains(url, "仅凭配件标签不能确认实际协商功率")
+                .contains(verified ? "可核对的预约字段" : "本次未取得可核对的快修规则");
+        if (canReadPolicy) {
+            verify(client).callTool(eq(name), eq(Map.of("topic", "快修")), anyMap());
         } else {
             verify(client, never()).callTool(eq(name), anyMap(), anyMap());
         }

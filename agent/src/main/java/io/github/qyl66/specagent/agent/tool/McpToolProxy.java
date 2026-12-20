@@ -68,7 +68,7 @@ public class McpToolProxy extends McpTool {
         this.needsConfirm = binding.needsConfirm();
         this.client = binding.remote().client();
         this.catalogueCompatibility = binding.isReadOnlyCatalogueTool(StorefrontAnswerPolicy.PAIRING_TOOL);
-        this.cataloguePolicy = binding.isReadOnlyCatalogueTool("store_policy");
+        this.cataloguePolicy = binding.isReadOnlyCatalogueTool(StorefrontAnswerPolicy.POLICY_TOOL);
     }
 
     @Override

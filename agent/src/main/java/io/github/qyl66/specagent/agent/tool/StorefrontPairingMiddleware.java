@@ -38,32 +38,50 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 
-/** Runs guarded charging lookups through the ordinary tool and event lifecycle. */
+/** Runs guarded storefront lookups through the ordinary tool and event lifecycle. */
 public final class StorefrontPairingMiddleware implements MiddlewareBase {
     private static final String LOOKUP_STARTED = StorefrontPairingMiddleware.class.getName() + ".lookupStarted";
+
+    private final boolean canPair;
+    private final boolean canReadPolicy;
+
+    public StorefrontPairingMiddleware(boolean canPair, boolean canReadPolicy) {
+        this.canPair = canPair;
+        this.canReadPolicy = canReadPolicy;
+    }
 
     @Override
     public Flux<AgentEvent> onModelCall(Agent agent, RuntimeContext context, ModelCallInput input,
                                        Function<ModelCallInput, Flux<AgentEvent>> next) {
         List<String> turns = context == null ? null : context.get(StorefrontAnswerPolicy.USER_TURNS_META);
         AgentToolExecutionFacts facts = context == null ? null : AgentToolExecutionFacts.from(context);
-        String tool = StorefrontAnswerPolicy.PAIRING_TOOL;
-        if (turns == null || facts == null || StorefrontAnswerPolicy.detect(turns) != StorefrontAnswerPolicy.PAIRING
-                || input.tools().stream().noneMatch(schema -> tool.equals(schema.getName()))) {
+        if (turns == null || facts == null) {
+            return next.apply(input);
+        }
+        StorefrontAnswerPolicy policy = StorefrontAnswerPolicy.detect(turns);
+        boolean policyLookup = policy.evidencePolicy() == StorefrontAnswerPolicy.QUICK_REPAIR;
+        if (!policyLookup && policy != StorefrontAnswerPolicy.PAIRING) {
+            return next.apply(input);
+        }
+        String tool = policyLookup ? StorefrontAnswerPolicy.POLICY_TOOL : StorefrontAnswerPolicy.PAIRING_TOOL;
+        boolean available = (policyLookup ? canReadPolicy : canPair)
+                && input.tools().stream().anyMatch(schema -> tool.equals(schema.getName()));
+        if (!available && !policyLookup) {
             return next.apply(input);
         }
 
         ChatResponse response;
-        if (Boolean.TRUE.equals(context.get(LOOKUP_STARTED))) {
-            String answer = StorefrontAnswerPolicy.PAIRING.safeAnswer(
-                    facts.guardedStoreAnswer(StorefrontAnswerPolicy.PAIRING), null, turns.get(0));
+        if (!available || Boolean.TRUE.equals(context.get(LOOKUP_STARTED))) {
+            String answer = policy.safeAnswer(facts.guardedStoreAnswer(policy.evidencePolicy()), null, turns.get(0));
             response = ChatResponse.builder().finishReason("stop")
                     .content(List.of(TextBlock.builder().text(answer).build())).build();
         } else {
             context.put(LOOKUP_STARTED, true);
-            // The trusted MCP uses server-supplied recent user turns to resolve both arguments.
+            // Use the verified policy topic or the current user turns carried by the trusted pairing tool.
+            Map<String, Object> args = policyLookup ? Map.of("topic", "快修") : Map.of("model", "", "accessory", "");
+            String arguments = policyLookup ? "{\"topic\":\"快修\"}" : "{\"model\":\"\",\"accessory\":\"\"}";
             ToolUseBlock lookup = ToolUseBlock.builder().id("catalogue-" + UUID.randomUUID()).name(tool)
-                    .input(Map.of("model", "", "accessory", "")).content("{\"model\":\"\",\"accessory\":\"\"}").build();
+                    .input(args).content(arguments).build();
             response = ChatResponse.builder().finishReason("tool_calls").content(List.of(lookup)).build();
         }
         return next.apply(new ModelCallInput(input.messages(), input.tools(), input.options(), new CatalogueResponse(response)));

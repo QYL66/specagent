@@ -43,6 +43,10 @@ final class StorePairMentions {
     private static final Pattern NEGATED_RETURN = Pattern.compile("(?:不|不要|不用|不必|不是要|不打算|别)\\s*$");
     private static final Pattern PHONE_SLOT = Pattern.compile("手机|机型");
     private static final Pattern ACCESSORY_SLOT = Pattern.compile("充电宝|充电器|配件");
+    private static final Pattern EXPLICIT_ACCESSORY_CARRY = Pattern.compile(
+            "(?:配件|充电宝|充电器)(?:这边|方面)?(?:还是|仍是|仍用|沿用|继续用|继续使用)(?:上一[轮次]|前一轮|之前|前面|刚才|原先)(?:的)?(?:那[个款台])?");
+    private static final Pattern DENIED_ACCESSORY_CARRY = Pattern.compile(
+            "(?:配件|充电宝|充电器).{0,5}(?:不沿用|不再用|不要用|不用|别用)|不(?:再|要)?(?:是|用|沿用)(?:之前|前面|刚才|上一[轮次])");
     private static final Pattern ACCESSORY_SKU = Pattern.compile("[a-z]{2,6}\\d+[a-z]*");
 
     private StorePairMentions() {
@@ -103,7 +107,9 @@ final class StorePairMentions {
             if (!matches.isEmpty()) {
                 return onlyUnambiguousEntry(matches);
             }
-            if (RESET_SCOPE.matcher(utterance).find()) {
+            if (RESET_SCOPE.matcher(utterance).find() && (isPhone(entries)
+                    || !EXPLICIT_ACCESSORY_CARRY.matcher(utterance).find()
+                    || DENIED_ACCESSORY_CARRY.matcher(utterance).find())) {
                 return null;
             }
         }

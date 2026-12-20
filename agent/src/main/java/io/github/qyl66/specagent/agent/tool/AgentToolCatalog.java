@@ -266,8 +266,16 @@ public class AgentToolCatalog {
         }
 
         public boolean canRunStorefrontPairing() {
+            return canRunCatalogueLookup(StorefrontAnswerPolicy.PAIRING_TOOL);
+        }
+
+        public boolean canRunStorefrontPolicy() {
+            return canRunCatalogueLookup(StorefrontAnswerPolicy.POLICY_TOOL);
+        }
+
+        private boolean canRunCatalogueLookup(String toolName) {
             return bindings.stream().anyMatch(binding -> !binding.needsConfirm()
-                    && binding.isReadOnlyCatalogueTool(StorefrontAnswerPolicy.PAIRING_TOOL));
+                    && binding.isReadOnlyCatalogueTool(toolName));
         }
 
         /**

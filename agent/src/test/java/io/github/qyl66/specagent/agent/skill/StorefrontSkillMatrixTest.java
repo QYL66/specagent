@@ -67,6 +67,22 @@ class StorefrontSkillMatrixTest {
                 .isEqualTo(StorefrontAnswerPolicy.STANDARD);
     }
 
+    @Test
+    void preservesIndependentRepairAndPowerIntentsAndExplicitAccessoryCarry() {
+        assertThat(StorefrontAnswerPolicy.detect(List.of(
+                "官方到店维修在哪里预约？同时想知道标签数据能否确定实际充电功率。")))
+                .isEqualTo(StorefrontAnswerPolicy.REPAIR_AND_LABEL_POWER);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("预约页打不开，有官网吗？想看服务点还能否接单。")))
+                .isEqualTo(StorefrontAnswerPolicy.QUICK_REPAIR);
+        assertThat(StorefrontAnswerPolicy.detect(List.of(
+                "我其实不问维修入口，请说配件铭牌能否判断实际功率。")))
+                .isNotEqualTo(StorefrontAnswerPolicy.REPAIR_AND_LABEL_POWER);
+        assertThat(StorefrontAnswerPolicy.detect(List.of(
+                "现在替同事查询另一台机器，继续刚才的查询，配件仍用上一轮。",
+                "这两件商品是快充咨询对象。")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+    }
+
     @ParameterizedTest(name = "skills={0}, memory={1}, code={2}")
     @CsvSource({
             "true,true,store_charging_compatibility", "true,false,store_charging_compatibility",

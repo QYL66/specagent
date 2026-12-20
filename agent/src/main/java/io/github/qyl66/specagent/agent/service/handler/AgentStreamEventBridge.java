@@ -201,7 +201,7 @@ public class AgentStreamEventBridge {
                 content = StrUtil.isNotBlank(streamed) ? streamed : fallbackText;
                 if (answerPolicy != StorefrontAnswerPolicy.STANDARD) {
                     String draft = guardedDraft.isEmpty() ? fallbackText : guardedDraft.toString();
-                    content = answerPolicy.safeAnswer(facts.guardedStoreAnswer(answerPolicy), draft, latestUserTurn);
+                    content = answerPolicy.safeAnswer(facts.guardedStoreAnswer(answerPolicy.evidencePolicy()), draft, latestUserTurn);
                 }
                 // 非流式场景没有增量，块和增量都要一次性补发
                 resend = streamed.isEmpty() && StrUtil.isNotBlank(content);

@@ -120,8 +120,9 @@ public class ReActAgentProvider {
         // 追踪包在最外层：span 要盖住记忆与压缩才量得到耗时
         otelTracingMiddleware.ifAvailable(builder::middleware);
         traceEnrichmentMiddleware.ifAvailable(builder::middleware);
-        if (catalog.canRunStorefrontPairing()) {
-            builder.middleware(new StorefrontPairingMiddleware());
+        if (catalog.canRunStorefrontPairing() || catalog.canRunStorefrontPolicy()) {
+            builder.middleware(new StorefrontPairingMiddleware(catalog.canRunStorefrontPairing(),
+                    catalog.canRunStorefrontPolicy()));
         }
         return builder
                 // 外层先执行：记忆块插在人设与会话之间，压缩的 offset 比对自然吸收它

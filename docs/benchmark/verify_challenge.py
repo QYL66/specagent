@@ -72,5 +72,19 @@ class ChallengeContract(unittest.TestCase):
         validate_conversation({**row, "task_id": "task1"}, "one", "one", owned, tasks)
 
 
+def test_explicit_clarification_review():
+    from review_clarification import requested_slots
+
+    assert requested_slots("麻烦告诉我：\n1. 折叠机的具体型号\n2. 无线充的具体型号") == {"phone", "accessory"}
+    assert requested_slots("麻烦把无线充本体底部的型号发我。") == {"accessory"}
+    assert requested_slots("需要您补充：\n- 充电套装的具体名称\n- 或标称输出") == {"accessory"}
+    assert requested_slots("把手机设置里的型号和配件铭牌上的型号发我。") == {"phone", "accessory"}
+    assert requested_slots("请查询官方手机型号页面。配件规格不明。") == set()
+    assert requested_slots("我已确认手机型号，配件只支持部分设备。") == set()
+    assert requested_slots("请不要提供手机型号。麻烦告诉我充电器的具体型号。") == {"accessory"}
+    assert requested_slots("不需要你提供：\n- 手机的具体型号") == set()
+
+
 if __name__ == "__main__":
+    test_explicit_clarification_review()
     unittest.main()

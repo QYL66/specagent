@@ -275,6 +275,38 @@ class StoreSourcesHttpTest {
         }
     }
 
+    @Test
+    void preservesOnlyAnExplicitlyCarriedAccessoryWhenThePersonChanges() {
+        try (var client = McpClientBuilder.create("specagent-explicit-carry")
+                .streamableHttpTransport("http://127.0.0.1:" + port + "/mcp")
+                .header("X-SpecAgent-Mcp-Token", "mcp-test-token").buildSync()) {
+            client.initialize().block(Duration.ofSeconds(5));
+            var args = Map.<String, Object>of("model", "K90", "accessory", "PB2165");
+            String meta = "io.github.qyl66.specagent/user_turns";
+            String previous = "自己的 K90 用 PB2165 核对快充。";
+            var carried = client.callTool("store_compatibility", args, Map.of(meta,
+                            List.of("给我爸看 K90 Pro 的充电。配件继续用上一轮那款。", previous)))
+                    .block(Duration.ofSeconds(5));
+            assertThat(carried.isError()).isFalse();
+            var evidence = (Map<?, ?>) carried.meta().get("io.github.qyl66.specagent/charging_evidence");
+            assertThat(evidence.get("phone")).isEqualTo("redmi-k90-pro");
+            assertThat(evidence.get("accessory")).isEqualTo("pb2165");
+
+            var missingPhone = client.callTool("store_compatibility", args, Map.of(meta,
+                            List.of("帮家人看看。充电宝沿用刚才那款。", previous)))
+                    .block(Duration.ofSeconds(5));
+            assertThat(missingPhone.isError()).isTrue();
+            assertThat(((TextContent) missingPhone.content().get(0)).text()).contains("手机具体型号");
+
+            for (String question : List.of("帮家人查 K90 Pro 的快充。", "帮家人问 K90 Pro，配件不用之前的。")) {
+                var missing = client.callTool("store_compatibility", args, Map.of(meta, List.of(question, previous)))
+                        .block(Duration.ofSeconds(5));
+                assertThat(missing.isError()).isTrue();
+                assertThat(((TextContent) missing.content().get(0)).text()).contains("充电配件具体型号");
+            }
+        }
+    }
+
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @Import({McpServerConfig.class, McpAccessConfiguration.class, StoreTools.class})

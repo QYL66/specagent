@@ -221,6 +221,60 @@ class StoreSourcesHttpTest {
         }
     }
 
+    @Test
+    void resolvesExplicitReturnToTheFirstPhoneWithoutReusingCancelledModelArguments() {
+        try (var client = McpClientBuilder.create("specagent-pair-rollback")
+                .streamableHttpTransport("http://127.0.0.1:" + port + "/mcp")
+                .header("X-SpecAgent-Mcp-Token", "mcp-test-token")
+                .buildSync()) {
+            client.initialize().block(Duration.ofSeconds(5));
+            var args = Map.<String, Object>of("model", "K90 Pro", "accessory", "PB2165");
+            var rolledBack = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("先换成 K90 Pro，等等，手机用回最初提到的那部。充电宝照旧。",
+                                    "我用 K90 配 PB2165 查一下充电兼容。")))
+                    .block(Duration.ofSeconds(5));
+            assertThat(rolledBack).isNotNull();
+            assertThat(rolledBack.isError()).isFalse();
+            var evidence = (Map<?, ?>) rolledBack.meta().get("io.github.qyl66.specagent/charging_evidence");
+            assertThat(evidence.get("phone")).isEqualTo("redmi-k90");
+            assertThat(evidence.get("accessory")).isEqualTo("pb2165");
+
+            var separateTurn = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("还是用最初的手机。", "换成 K90 Pro。", "K90 配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            evidence = (Map<?, ?>) separateTurn.meta().get("io.github.qyl66.specagent/charging_evidence");
+            assertThat(evidence.get("phone")).isEqualTo("redmi-k90");
+
+            var differentSlots = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("手机用回最初那部。充电宝改成 PB2165。", "把手机换成 K90 Pro。", "K90 配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            evidence = (Map<?, ?>) differentSlots.meta().get("io.github.qyl66.specagent/charging_evidence");
+            assertThat(evidence.get("phone")).isEqualTo("redmi-k90");
+
+            var overwritten = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("手机用回最初那部，不对，我最后还是换成 K90 Pro。", "K90 配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            evidence = (Map<?, ?>) overwritten.meta().get("io.github.qyl66.specagent/charging_evidence");
+            assertThat(evidence.get("phone")).isEqualTo("redmi-k90-pro");
+
+            var ambiguous = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("先改成 K90 Pro，算了，手机回到最初那款。", "K90 和小米15 Pro 考虑配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            assertThat(ambiguous.isError()).isTrue();
+            assertThat(((TextContent) ambiguous.content().get(0)).text()).contains("手机具体型号");
+
+            var newScope = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("替朋友看 PB2165，手机用回最初那部。", "我自己的 K90 配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            assertThat(newScope.isError()).isTrue();
+
+            var clipped = client.callTool("store_compatibility", args, Map.of("io.github.qyl66.specagent/user_turns",
+                            List.of("手机用回最初那部。", "先换成 K90 Pro。", "再想想。", "先查一下。", "其他不变。", "K90 配 PB2165。")))
+                    .block(Duration.ofSeconds(5));
+            assertThat(clipped.isError()).isTrue();
+        }
+    }
+
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @Import({McpServerConfig.class, McpAccessConfiguration.class, StoreTools.class})

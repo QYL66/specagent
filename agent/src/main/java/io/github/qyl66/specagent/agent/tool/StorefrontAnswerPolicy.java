@@ -52,6 +52,9 @@ public enum StorefrontAnswerPolicy {
             "型号|机型|配件|充电器|充电宝|自带线|车充|无线充|小米|红米|xiaomi|redmi|"
                     + "(?<![a-z0-9])(?:k|pb|plm)\\s*\\d+|(?<![a-z0-9])\\d{2}\\s*(?:u|ultra|pro)(?![a-z])",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern HISTORICAL_PAIR_FOLLOWUP = Pattern.compile(
+            "(?:还是|仍用|改回|换回|恢复为?|用回|回到|沿用)(?:是|用)?(?:第[一1](?:轮|次)|最初|一开始|起初|开头)");
+    private static final Pattern CHARGING_INQUIRY = Pattern.compile("快充(?:咨询|核对|搭配|组合|方案)");
     private static final Pattern CONVERSATION_RECAP = Pattern.compile(
             "^\\s*(?:请\\s*)?(?:只|仅)(?:回顾|总结|根据|基于)(?:本次|这次|当前|本轮|这段|这一轮)(?:会话|对话|聊天|交流)");
     private static final Pattern FRESH_LOOKUP = Pattern.compile("(?:重新|另行|现在|再帮我|再|顺便).{0,5}(?:查|核对|核验|实测)");
@@ -81,13 +84,21 @@ public enum StorefrontAnswerPolicy {
         if (isConversationRecap(latest)) {
             return STANDARD;
         }
-        if (pairing(latest) || (latest.length() <= 40 && newestFirst.size() > 1
+        if (pairing(latest) || historicalPairFollowup(latest, newestFirst) || (latest.length() <= 40 && newestFirst.size() > 1
                 && PAIRING_FOLLOWUP.matcher(latest).find()
                 && !latest.matches(".*(?:换个问题|换一组|上一组不算|另外|再问|价格|库存|哪个好|屏幕|相机|优惠|售后|订单).*")
                 && pairing(normalize(newestFirst.get(1))))) {
             return PAIRING;
         }
         return STANDARD;
+    }
+
+    private static boolean historicalPairFollowup(String latest, List<String> turns) {
+        if (OTHER_POLICY.matcher(latest).find() || !HISTORICAL_PAIR_FOLLOWUP.matcher(latest).find()) {
+            return false;
+        }
+        return turns.stream().skip(1).limit(2).map(StorefrontAnswerPolicy::normalize)
+                .anyMatch(turn -> pairing(turn) || CHARGING_INQUIRY.matcher(turn).find());
     }
 
     private static boolean pairing(String value) {

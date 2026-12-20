@@ -58,6 +58,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class StorefrontSkillMatrixTest {
+    @Test
+    void routesLongRollbackFollowupOnlyWhenTheRecentConversationWasAboutPairing() {
+        String followup = "刚说要换一款只是临时想法，手机用回最初提到的那部。请按这个调整继续，原来那只配件照旧。";
+        assertThat(StorefrontAnswerPolicy.detect(List.of(followup, "想做一次快充咨询，请记录这两件商品。")))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of(followup, "帮我比较两款手机的屏幕和相机。")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+    }
+
     @ParameterizedTest(name = "skills={0}, memory={1}, code={2}")
     @CsvSource({
             "true,true,store_charging_compatibility", "true,false,store_charging_compatibility",

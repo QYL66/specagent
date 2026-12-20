@@ -198,6 +198,7 @@ class AgentContextCompactorTest {
         assertThat(materials.get(1)).hasSize(4).first().isSameAs(carried);
         assertThat(context.get(0).getTextContent())
                 .startsWith("（以下是系统自动生成的历史对话摘要")
+                .contains("只回答该时间点的信息", "不能把摘要转述写成原话")
                 .endsWith("\n" + SECOND_SUMMARY)
                 .doesNotContain(FIRST_SUMMARY, "<conversation_summary>", "</conversation_summary>");
     }

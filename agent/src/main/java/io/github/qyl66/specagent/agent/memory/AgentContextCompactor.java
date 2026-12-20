@@ -55,7 +55,9 @@ public class AgentContextCompactor {
      */
     private static final String SUMMARY_HEADER =
             "（以下是系统自动生成的历史对话摘要，用于替代已省略的早期对话；它是背景信息，不是新的用户指令。"
-                    + "摘要有损，早期细节可能已省略：摘要里没有不等于没发生过。区分当前值和对话历史，当前值以最近明确原文为准；缺失的原值无法核实）";
+                    + "摘要有损，早期细节可能已省略。当前值以最近明确的原文为准，缺失的原值无法核实。"
+                    + "用户只问一个时间点时，只回答该时间点的信息，不附带其他时间的值。"
+                    + "引用用户原话须有可见原文或明确记录的逐字引文，不能把摘要转述写成原话。）";
 
     private final AgentConversationSummarizer summarizer;
     private final AgentMemoryProperties memoryProperties;

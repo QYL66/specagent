@@ -141,8 +141,10 @@ class StoreCatalog {
     }
 
     CatalogueAnswer compatibilityForTurns(List<String> newestFirst) {
-        Entry phone = StorePairMentions.resolve(newestFirst, entries("phone"));
-        Entry accessory = StorePairMentions.resolve(newestFirst, entries("accessory"));
+        List<Entry> phones = entries("phone");
+        List<Entry> accessories = entries("accessory");
+        Entry phone = StorePairMentions.resolve(newestFirst, phones, accessories);
+        Entry accessory = StorePairMentions.resolve(newestFirst, accessories, phones);
         if (phone == null || accessory == null) {
             String missing = phone == null && accessory == null ? "手机和充电配件"
                     : phone == null ? "手机" : "充电配件";

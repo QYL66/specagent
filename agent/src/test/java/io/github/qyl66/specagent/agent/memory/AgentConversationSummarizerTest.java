@@ -181,7 +181,8 @@ class AgentConversationSummarizerTest {
         assertThat(messages).extracting(Msg::getRole)
                 .containsExactly(MsgRole.SYSTEM, MsgRole.USER, MsgRole.USER, MsgRole.USER);
         assertThat(messages.get(0).getTextContent()).startsWith("按小节输出会话摘要")
-                .contains("第一次明确说出的值", "纠正只证明曾说过", "代问、否定、假设", "明确要求遗忘");
+                .contains("第一次明确说出的值", "纠正只证明曾说过", "代问、否定、假设", "明确要求遗忘",
+                        "不能用后来的纠正句代替首次陈述的原话");
         assertThat(messages.get(1).getTextContent()).isEqualTo("<previous_summary>\n## 当前进度\n旧摘要\n</previous_summary>");
         assertThat(messages.get(2)).isSameAs(question);
         assertThat(messages.get(3).getTextContent()).contains("不继续对话")

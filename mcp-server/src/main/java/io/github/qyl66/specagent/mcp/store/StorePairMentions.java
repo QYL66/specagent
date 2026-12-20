@@ -35,41 +35,71 @@ final class StorePairMentions {
     private static final Pattern RESET_SCOPE = Pattern.compile(
             "帮(?:同事|朋友|家人)|替(?:别人|朋友|同事)|给(?:我爸|我妈|同事|朋友)|另一个人|换一组|换个(?:问题|搭配)|上一组不算");
     private static final Pattern CORRECTION = Pattern.compile("不是.+?(?:而是|[，,]是)|原来是.+?(?:现在是|改成)|改用|改成|换成");
+    static final int USER_TURN_LIMIT = 6;
+    private static final Pattern RETURN_TO_FIRST = Pattern.compile(
+            "(?:还是|仍用|改回|换回|恢复为?|用回|回到|沿用)(?:是|用)?\\s*(?:第[一1](?:轮|次)|最初|一开始|起初|开头)"
+                    + "(?:(?:提到|说过|说的)的?)?的?(?:那[个款部台])?(?<slot>手机|机型|充电宝|充电器|配件)?");
+    private static final Pattern CLAUSE = Pattern.compile("[，,。！？；;：:]");
+    private static final Pattern NEGATED_RETURN = Pattern.compile("(?:不|不要|不用|不必|不是要|不打算|别)\\s*$");
+    private static final Pattern PHONE_SLOT = Pattern.compile("手机|机型");
+    private static final Pattern ACCESSORY_SLOT = Pattern.compile("充电宝|充电器|配件");
     private static final Pattern ACCESSORY_SKU = Pattern.compile("[a-z]{2,6}\\d+[a-z]*");
 
     private StorePairMentions() {
     }
 
-    static Entry resolve(List<String> newestFirst, List<Entry> entries) {
-        for (String utterance : newestFirst) {
+    static Entry resolve(List<String> newestFirst, List<Entry> entries, List<Entry> otherEntries) {
+        for (int index = 0; index < newestFirst.size(); index++) {
+            String utterance = Normalizer.normalize(newestFirst.get(index), Normalizer.Form.NFKC);
             var correction = CORRECTION.matcher(utterance);
-            int offset = correction.find() ? correction.end() : 0;
-            String original = Normalizer.normalize(utterance.substring(offset), Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
-            String text = StoreCatalog.normalize(original);
-            List<Mention> matches = new ArrayList<>();
-            for (Entry entry : entries) {
-                for (String alias : aliases(entry)) {
-                    String name = StoreCatalog.normalize(alias);
-                    if (name.length() < 2) {
-                        continue;
-                    }
-                    var matcher = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(text);
-                    while (matcher.find()) {
-                        matches.add(new Mention(entry, matcher.start(), matcher.end(),
-                                text.startsWith("系列", matcher.end()) || text.startsWith("全系", matcher.end())));
-                    }
-                    if ("accessory".equals(entry.kind()) && ACCESSORY_SKU.matcher(alias.toLowerCase(Locale.ROOT)).matches()) {
-                        // Preserve the separator between a numeric specification and a following exact SKU.
-                        var exact = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(original);
-                        while (exact.find()) {
-                            int start = StoreCatalog.normalize(original.substring(0, exact.start())).length();
-                            int end = start + name.length();
-                            matches.add(new Mention(entry, start, end,
-                                    text.startsWith("系列", end) || text.startsWith("全系", end)));
-                        }
-                    }
+            int firstCorrection = -1;
+            int slotCorrection = -1;
+            while (correction.find()) {
+                int end = correction.end();
+                if (firstCorrection < 0) {
+                    firstCorrection = end;
+                }
+                var boundary = CLAUSE.matcher(utterance);
+                int clauseEnd = boundary.find(end) ? boundary.start() : utterance.length();
+                if (!mentions(utterance.substring(end, clauseEnd), entries).isEmpty()) {
+                    slotCorrection = end;
                 }
             }
+            var reference = RETURN_TO_FIRST.matcher(utterance);
+            while (reference.find()) {
+                String clause = utterance.substring(0, reference.start());
+                String[] clauses = CLAUSE.split(clause, -1);
+                String localPrefix = clauses[clauses.length - 1];
+                if (reference.start() < slotCorrection || NEGATED_RETURN.matcher(localPrefix).find()) {
+                    continue;
+                }
+                String explicitSlot = reference.group("slot");
+                if (explicitSlot == null) {
+                    explicitSlot = localPrefix;
+                }
+                boolean phone = PHONE_SLOT.matcher(explicitSlot).find();
+                boolean accessory = ACCESSORY_SLOT.matcher(explicitSlot).find();
+                if (!phone && !accessory) {
+                    phone = reference.group().contains("那部");
+                    if (!phone) {
+                        int mentionStart = firstCorrection >= 0 && firstCorrection < reference.start() ? firstCorrection : 0;
+                        String discarded = clause.substring(mentionStart);
+                        phone = slotMentioned(discarded, entries, otherEntries, "phone");
+                        accessory = slotMentioned(discarded, entries, otherEntries, "accessory");
+                    }
+                }
+                if (phone == accessory) {
+                    return null;
+                }
+                if (isPhone(entries) == phone) {
+                    if (RESET_SCOPE.matcher(utterance).find()) {
+                        return null;
+                    }
+                    return firstInScope(newestFirst, index, entries);
+                }
+            }
+            int offset = slotCorrection >= 0 ? slotCorrection : Math.max(0, firstCorrection);
+            List<Mention> matches = mentions(utterance.substring(offset), entries);
             if (!matches.isEmpty()) {
                 return onlyUnambiguousEntry(matches);
             }
@@ -78,6 +108,70 @@ final class StorePairMentions {
             }
         }
         return null;
+    }
+
+    private static boolean isPhone(List<Entry> entries) {
+        return !entries.isEmpty() && "phone".equals(entries.get(0).kind());
+    }
+
+    private static boolean slotMentioned(String clause, List<Entry> entries, List<Entry> otherEntries, String kind) {
+        List<Entry> slot = isPhone(entries) == "phone".equals(kind) ? entries : otherEntries;
+        return !mentions(clause, slot).isEmpty();
+    }
+
+    private static Entry firstInScope(List<String> newestFirst, int referenceIndex, List<Entry> entries) {
+        int oldest = newestFirst.size() - 1;
+        String scopeStart = null;
+        for (int index = referenceIndex + 1; index < newestFirst.size(); index++) {
+            var reset = RESET_SCOPE.matcher(newestFirst.get(index));
+            if (reset.find()) {
+                oldest = index;
+                scopeStart = newestFirst.get(index).substring(reset.end());
+                break;
+            }
+        }
+        // A full recent-turn window may have omitted the real first selection.
+        if (scopeStart == null && newestFirst.size() >= USER_TURN_LIMIT) {
+            return null;
+        }
+        for (int index = oldest; index > referenceIndex; index--) {
+            String turn = index == oldest && scopeStart != null ? scopeStart : newestFirst.get(index);
+            List<Mention> found = mentions(turn, entries);
+            if (!found.isEmpty()) {
+                return onlyUnambiguousEntry(found);
+            }
+        }
+        return null;
+    }
+
+    private static List<Mention> mentions(String utterance, List<Entry> entries) {
+        String original = Normalizer.normalize(utterance, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        String text = StoreCatalog.normalize(original);
+        List<Mention> matches = new ArrayList<>();
+        for (Entry entry : entries) {
+            for (String alias : aliases(entry)) {
+                String name = StoreCatalog.normalize(alias);
+                if (name.length() < 2) {
+                    continue;
+                }
+                var matcher = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(text);
+                while (matcher.find()) {
+                    matches.add(new Mention(entry, matcher.start(), matcher.end(),
+                            text.startsWith("系列", matcher.end()) || text.startsWith("全系", matcher.end())));
+                }
+                if ("accessory".equals(entry.kind()) && ACCESSORY_SKU.matcher(alias.toLowerCase(Locale.ROOT)).matches()) {
+                    // Preserve the separator between a numeric specification and a following exact SKU.
+                    var exact = Pattern.compile("(?<![a-z0-9])" + Pattern.quote(name) + "(?![a-z0-9])").matcher(original);
+                    while (exact.find()) {
+                        int start = StoreCatalog.normalize(original.substring(0, exact.start())).length();
+                        int end = start + name.length();
+                        matches.add(new Mention(entry, start, end,
+                                text.startsWith("系列", end) || text.startsWith("全系", end)));
+                    }
+                }
+            }
+        }
+        return matches;
     }
 
     private static Set<String> aliases(Entry entry) {

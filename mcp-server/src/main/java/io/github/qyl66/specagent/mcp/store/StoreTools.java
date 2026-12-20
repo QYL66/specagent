@@ -82,7 +82,7 @@ class StoreTools {
                         .required(field("accessory", "具体配件")),
                 request -> {
                     if (request.meta() != null && request.meta().get(USER_TURNS_META) instanceof List<?> turns) {
-                        return catalog.compatibilityForTurns(turns.stream().limit(6)
+                        return catalog.compatibilityForTurns(turns.stream().limit(StorePairMentions.USER_TURN_LIMIT)
                                 .filter(String.class::isInstance).map(String.class::cast)
                                 .map(text -> text.substring(0, Math.min(text.length(), 2000))).toList());
                     }

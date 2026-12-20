@@ -21,6 +21,7 @@ package io.github.qyl66.specagent.agent.memory;
 
 import io.github.qyl66.specagent.agent.config.ConditionalOnAgentEngine;
 import io.github.qyl66.specagent.agent.memory.AgentContextTrimmer.TrimResult;
+import io.github.qyl66.specagent.framework.cancellation.TaskCancellation;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -38,6 +39,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -91,15 +93,23 @@ public class AgentContextCompactionMiddleware implements MiddlewareBase {
             log.warn("上行列表与上下文对不上, 本轮不压缩, 上行: {}, 上下文: {}", input.messages().size(), messages.size());
             return Mono.just(trimToolResults(messages, input, context));
         }
+        AtomicBoolean active = new AtomicBoolean(true);
         return Mono.fromCallable(() -> {
-                    if (!compactor.compactInPlace(messages, context)) {
+                    if (!compactor.compactInPlace(messages, context, active::get)) {
+                        if (!active.get() || TaskCancellation.isCancelled()) {
+                            return input;
+                        }
                         return trimToolResults(messages, input, context);
                     }
                     trimRetainedTail(messages, context);
                     return rebuild(input, messages, prefix);
                 })
                 .subscribeOn(Schedulers.boundedElastic())
+                .doOnCancel(() -> active.set(false))
                 .onErrorResume(e -> {
+                    if (TaskCancellation.isCancellation(e)) {
+                        return Mono.error(e);
+                    }
                     log.warn("上下文压缩异常, 本轮退回工具结果裁剪, sessionId: {}", context.getSessionId(), e);
                     return Mono.fromCallable(() -> trimToolResults(messages, input, context));
                 });

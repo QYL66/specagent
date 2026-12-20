@@ -107,6 +107,29 @@ class AgentContextCompactorTest {
     }
 
     @Test
+    void shouldDiscardLateSummaryIfTheContextHasMovedOn() {
+        List<Msg> context = new ArrayList<>(List.of(
+                message(MsgRole.USER, "最早说的是 A100"),
+                message(MsgRole.ASSISTANT, "旧内容".repeat(keep)),
+                message(MsgRole.USER, "更正为 A100 Pro"),
+                message(MsgRole.ASSISTANT, "近期".repeat(keep)),
+                message(MsgRole.USER, "继续")));
+        Msg newer = message(MsgRole.USER, "替朋友问 A100 Max");
+        AgentContextCompactionMapper mapper = mock(AgentContextCompactionMapper.class);
+        AgentMemoryProperties properties = new AgentMemoryProperties();
+        properties.setContextWindowChars(8_000);
+        AgentContextCompactor activeCompactor = new AgentContextCompactor(summarizer, properties, mapper);
+        when(summarizer.summarize(anyList(), isNull(), any())).thenAnswer(call -> {
+            context.add(newer);
+            return "迟到的旧摘要";
+        });
+
+        assertThat(activeCompactor.compactInPlace(context, RUN)).isFalse();
+        assertThat(context).hasSize(6).last().isSameAs(newer);
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
     void shouldCutAtNearestUserTurnBeforeKeepBoundary() {
         Msg early = message(MsgRole.USER, "早");
         Msg history = message(MsgRole.ASSISTANT, "历史".repeat(keep * 2));

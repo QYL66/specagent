@@ -24,6 +24,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import io.github.qyl66.specagent.agent.dao.entity.AgentConversationDO;
 import io.github.qyl66.specagent.agent.dao.entity.AgentMessageDO;
+import io.github.qyl66.specagent.agent.dao.mapper.AgentContextCompactionMapper;
 import io.github.qyl66.specagent.agent.dao.mapper.AgentConversationMapper;
 import io.github.qyl66.specagent.agent.dao.mapper.AgentMessageMapper;
 import io.github.qyl66.specagent.agent.dto.AgentBlock;
@@ -81,6 +82,7 @@ class AgentConversationServiceImplTest {
     private AgentConversationMapper conversationMapper;
     private AgentMessageMapper messageMapper;
     private PgAgentStateStore agentStateStore;
+    private AgentContextCompactionMapper compactionMapper;
     private AgentRunGate runGate;
     private Runnable releaseLock;
     private AgentConversationServiceImpl service;
@@ -95,7 +97,8 @@ class AgentConversationServiceImplTest {
         when(runGate.acquireConversation(anyString(), anyString())).thenReturn(releaseLock);
         when(conversationMapper.delete(any())).thenReturn(1);
         when(messageMapper.delete(any())).thenReturn(1);
-        service = new AgentConversationServiceImpl(conversationMapper, messageMapper, agentStateStore, runGate);
+        compactionMapper = mock(AgentContextCompactionMapper.class);
+        service = new AgentConversationServiceImpl(conversationMapper, messageMapper, agentStateStore, compactionMapper, runGate);
     }
 
     @Test
@@ -107,6 +110,7 @@ class AgentConversationServiceImplTest {
         order.verify(conversationMapper).delete(any());
         order.verify(messageMapper).delete(any());
         order.verify(agentStateStore).delete(USER_ID, CONVERSATION_ID);
+        verify(compactionMapper).deleteByConversation(USER_ID, CONVERSATION_ID);
         order.verify(releaseLock).run();
     }
 
@@ -144,6 +148,7 @@ class AgentConversationServiceImplTest {
         verify(conversationMapper, never()).delete(any());
         verify(messageMapper, never()).delete(any());
         verify(agentStateStore, never()).delete(any(), any());
+        verify(compactionMapper, never()).deleteByConversation(any(), any());
         verifyNoInteractions(releaseLock);
     }
 

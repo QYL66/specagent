@@ -11,7 +11,7 @@ UI    ←── SSE ── AgentScope ReAct（流式正文与来源）
 
 `Java 17` `Spring Boot 4.1` `AgentScope` `MCP` `PostgreSQL / pgvector` `React` · [Apache-2.0](LICENSE)
 
-[本机启动](#本机启动) · [系统流程](#系统流程) · [最新复验](docs/completion-20261216.md) · [上游与改动](docs/contributions.md)
+[本机启动](#本机启动) · [系统流程](#系统流程) · [最后一轮验收](docs/final-optimization.md) · [12 月 16 日复验](docs/completion-20261216.md) · [上游与改动](docs/contributions.md)
 
 15 个离线快充反例与正例校验会话连贯性、功率适用范围和出处归属。即使链接齐全，系列或配件标称也不能成为某台手机必定跑满 165 W 的证据。实际配对记录附内容摘要，供复验核对。[CL-02 复放](docs/terminal-verification.md#三分钟复放-cl-02)
 

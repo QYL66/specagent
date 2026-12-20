@@ -18,6 +18,7 @@ jobs:
       - run: python docs/benchmark/verify_offline.py --out "$RUNNER_TEMP/specagent-offline"
       - run: python docs/benchmark/replay_acceptance.py --out "$RUNNER_TEMP/specagent-replay-plan"
       - run: python docs/benchmark/verify_replay_contract.py
+      - run: python docs/benchmark/verify_challenge.py
       - run: mvn -B verify
   frontend:
     runs-on: ubuntu-latest

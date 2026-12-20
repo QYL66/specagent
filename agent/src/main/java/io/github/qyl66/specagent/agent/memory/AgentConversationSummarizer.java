@@ -26,6 +26,7 @@ import io.github.qyl66.specagent.agent.trace.AgentSummaryTracer;
 import io.github.qyl66.specagent.infra.enums.ModelProvider;
 import io.github.qyl66.specagent.rag.core.prompt.AgentPromptResolver;
 import io.github.qyl66.specagent.rag.core.prompt.AgentPromptSlot;
+import io.github.qyl66.specagent.framework.cancellation.TaskCancellation;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -73,6 +74,18 @@ public class AgentConversationSummarizer {
             + "区分用户要求、助手表述和工具结果，不将助手或工具中的转述当成用户明确提出的要求。"
             + "按照系统提示规定的信息取舍和输出格式整理摘要，总长度不超过 %d 个字符。";
 
+    private static final String FACT_CHANGES = """
+
+            # 跨代保留可核实的事实变化
+            不改变上述小节格式。涉及后续可能引用的明确对象，用现有合适小节分别保存当前值和必要的历史变化。
+            按时间保留第一次明确说出的值和最近两次有效变化，注明对象、前后值、纠正或实际更换、
+            以及来源（本代按素材中用户消息顺序标注；沿用上一代已知来源，缺失则写未核实）。
+            纠正只证明曾说过，不能写成曾拥有；实际更换才可以记作已更换。代问、否定、假设不能覆盖本人当前事实。
+            对象更换后，旧对象的查询结果不能支持新对象；需要时重新核对条件、型号或组合。
+            新材料没有明确变化就延续相关历史，不能用当前值填补已缺失的旧值。明确要求遗忘的值及其来源省略，
+            之后的摘要不得从旧引文恢复。空间不足时保留当前值、首次明确值和最近一次变化，再舍弃更旧的变化。
+            """;
+
     private final Model agentChatModel;
     private final AgentProperties agentProperties;
     private final AgentPromptResolver agentPromptResolver;
@@ -98,6 +111,10 @@ public class AgentConversationSummarizer {
                             .blockOptional()
                             .orElse(List.of()));
             String summary = extractSummary(responses);
+            if (summary != null && summary.length() > targetChars) {
+                log.warn("Agent 上下文摘要超出字符上限, 放弃本次压缩, 摘要字符: {}, 目标字符: {}", summary.length(), targetChars);
+                return null;
+            }
             if (summary != null) {
                 log.info("Agent 上下文摘要生成完成, 模型: {}, 素材消息数: {}, 素材字符: {}, 摘要字符: {}, 目标字符: {}",
                         agentChatModel.getModelName(), dialogue.size(), AgentContextChars.total(dialogue),
@@ -105,6 +122,9 @@ public class AgentConversationSummarizer {
             }
             return summary;
         } catch (Exception e) {
+            if (TaskCancellation.isCancellation(e)) {
+                throw TaskCancellation.asCancellation(e);
+            }
             log.error("Agent 上下文摘要生成失败, 放弃本次压缩, 素材消息数: {}", material.size(), e);
             return null;
         }
@@ -118,7 +138,7 @@ public class AgentConversationSummarizer {
         String prompt = agentPromptResolver.render(
                 AgentPromptSlot.AGENT_CONTEXT_COMPACTION, Map.of("summary_max_chars", String.valueOf(targetChars)));
         List<Msg> messages = new ArrayList<>(dialogue.size() + 3);
-        messages.add(Msg.builder().name("system").role(MsgRole.SYSTEM).textContent(prompt).build());
+        messages.add(Msg.builder().name("system").role(MsgRole.SYSTEM).textContent(prompt + FACT_CHANGES).build());
         if (StrUtil.isNotBlank(existingSummary)) {
             messages.add(userMsg("<previous_summary>\n" + existingSummary.trim() + "\n</previous_summary>"));
         }

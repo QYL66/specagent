@@ -119,7 +119,7 @@ class AgentConversationSummarizerTest {
     }
 
     @Test
-    void shouldAcceptSummaryOverTargetWhenNotCut() {
+    void shouldRejectSummaryOverTargetEvenWhenModelStops() {
         int targetChars = memoryProperties.resolveSummaryTargetChars();
         String summary = "## 用户诉求\n确认后再发送邮件\n## 待办\n等待确认\n## 下一步\n"
                 + "资料".repeat(targetChars / 2)
@@ -127,7 +127,7 @@ class AgentConversationSummarizerTest {
         answer(summary);
 
         assertThat(summary.length()).isGreaterThan(targetChars);
-        assertThat(summarizer.summarize(MATERIAL, null, RUN)).isEqualTo(summary);
+        assertThat(summarizer.summarize(MATERIAL, null, RUN)).isNull();
     }
 
     @Test
@@ -180,7 +180,8 @@ class AgentConversationSummarizerTest {
         List<Msg> messages = captureMessages();
         assertThat(messages).extracting(Msg::getRole)
                 .containsExactly(MsgRole.SYSTEM, MsgRole.USER, MsgRole.USER, MsgRole.USER);
-        assertThat(messages.get(0).getTextContent()).isEqualTo("按小节输出会话摘要");
+        assertThat(messages.get(0).getTextContent()).startsWith("按小节输出会话摘要")
+                .contains("第一次明确说出的值", "纠正只证明曾说过", "代问、否定、假设", "明确要求遗忘");
         assertThat(messages.get(1).getTextContent()).isEqualTo("<previous_summary>\n## 当前进度\n旧摘要\n</previous_summary>");
         assertThat(messages.get(2)).isSameAs(question);
         assertThat(messages.get(3).getTextContent()).contains("不继续对话")

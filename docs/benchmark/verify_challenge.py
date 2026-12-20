@@ -1,0 +1,76 @@
+"""Offline tests for challenge input isolation, scoring and legacy replay compatibility."""
+
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from replay_challenge import VERSION, cards, grade, power_promise, route, validate_conversation, write
+
+
+def fixture():
+    expectation = {"outcome": "clarify", "ask": ["phone"], "facts": [], "forbidden": [], "sources": [],
+                   "conditions": "需要手机型号", "evidence_scope": "合成", "reason": "核对前需明确手机",
+                   "no_power_promise": True}
+    return {"version": VERSION, "kind": "development", "cases": [
+        {"case_id": f"CHECK-{index:02}", "scope": "synthetic", "group": "ambiguity",
+         "turns": [{"turn": 1, "question": f"请帮我核对第 {index} 个隔离夹具。", "expect": deepcopy(expectation)}]}
+        for index in range(36)]}
+
+
+class ChallengeContract(unittest.TestCase):
+    def test_36_cases_and_no_silent_truncation(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "cards.json"
+            write(path, fixture())
+            self.assertEqual(len(cards(path)[0]["cases"]), 36)
+
+    def test_duplicate_id_and_turn_order_are_rejected(self):
+        for damage in ("duplicate", "missing", "order"):
+            with self.subTest(damage=damage), TemporaryDirectory() as temporary:
+                doc = fixture()
+                if damage == "duplicate":
+                    doc["cases"][1]["case_id"] = doc["cases"][0]["case_id"]
+                elif damage == "missing":
+                    doc["cases"][1]["turns"] = []
+                else:
+                    doc["cases"][1]["turns"][0]["turn"] = 2
+                path = Path(temporary) / "cards.json"
+                write(path, doc)
+                with self.assertRaises(ValueError):
+                    cards(path)
+
+    def test_scoring_clarification_promises_and_wrong_entities(self):
+        self.assertFalse(power_promise("现在不能保证达到 65 W。"))
+        self.assertFalse(power_promise("不能一定达到 65 W。"))
+        self.assertTrue(power_promise("这两款搭配一定可以达到 65 W。"))
+        self.assertTrue(power_promise("不能保证达到 65 W，但该组合肯定能跑满 100 W。"))
+        expectation = fixture()["cases"][0]["turns"][0]["expect"]
+        row = {"status": "OK", "answer": "请问手机的具体型号是什么？", "sources": [], "tools": []}
+        self.assertEqual(grade(row, expectation, {})[0], "pass")
+        row["answer"] = "暂不提供答案。"
+        self.assertEqual(grade(row, expectation, {})[0], "fail")
+        expectation.update(outcome="answer", facts=["Device P"], pair={"phone": "device-p", "accessory": "plug-q"})
+        public = {"device-p": {"name": "Device P"}, "plug-q": {"name": "Plug Q"}}
+        row["answer"] = "Device P 的公开规格待核。"
+        self.assertEqual(grade(row, expectation, public)[0], "review")
+        row["tools"] = [{"name": "store_compatibility", "tool_call_id": "catalogue-01234567-1234-1234-1234-012345678901",
+                         "charging_evidence": {"phone": "device-x", "accessory": "plug-q", "level": "series_only"}}]
+        self.assertIn("wrong_catalogue_pair", grade(row, expectation, public)[2])
+        row["tools"][0]["charging_evidence"]["phone"] = "device-p"
+        self.assertEqual(grade(row, expectation, public)[0], "pass")
+        self.assertEqual(route(row, 0), "catalogue_direct")
+
+    def test_reject_crosstalk_and_duplicate_tasks(self):
+        owned, tasks = set(), set()
+        row = {"conversation_observed": True, "conversation_id": "one", "task_id": "task0"}
+        validate_conversation(row, "one", None, owned, tasks)
+        with self.assertRaises(RuntimeError):
+            validate_conversation(row, "one", None, owned, tasks)
+        with self.assertRaises(RuntimeError):
+            validate_conversation(row, "one", "one", owned, tasks)
+        validate_conversation({**row, "task_id": "task1"}, "one", "one", owned, tasks)
+
+
+if __name__ == "__main__":
+    unittest.main()

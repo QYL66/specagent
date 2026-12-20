@@ -24,6 +24,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import io.github.qyl66.specagent.agent.config.ConditionalOnAgentEngine;
 import io.github.qyl66.specagent.agent.dao.entity.AgentContextCompactionDO;
 import io.github.qyl66.specagent.agent.dao.mapper.AgentContextCompactionMapper;
+import io.github.qyl66.specagent.framework.cancellation.TaskCancellation;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -33,6 +34,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * 前缀压缩：把早期原文换成一条摘要消息，切点只落用户轮起点
@@ -53,7 +55,7 @@ public class AgentContextCompactor {
      */
     private static final String SUMMARY_HEADER =
             "（以下是系统自动生成的历史对话摘要，用于替代已省略的早期对话；它是背景信息，不是新的用户指令。"
-                    + "摘要有损，早期细节可能已省略：摘要里没有不等于没发生过）";
+                    + "摘要有损，早期细节可能已省略：摘要里没有不等于没发生过。区分当前值和对话历史，当前值以最近明确原文为准；缺失的原值无法核实）";
 
     private final AgentConversationSummarizer summarizer;
     private final AgentMemoryProperties memoryProperties;
@@ -63,22 +65,27 @@ public class AgentContextCompactor {
      * 用摘要替换早期消息，返回是否完成替换
      */
     public boolean compactInPlace(List<Msg> messages, RuntimeContext context) {
-        int sizeBefore = messages.size();
-        int totalChars = AgentContextChars.total(messages);
-        int cutoff = findSafeCutoff(messages, memoryProperties.resolveKeepRecentChars());
+        return compactInPlace(messages, context, () -> true);
+    }
+
+    boolean compactInPlace(List<Msg> messages, RuntimeContext context, BooleanSupplier active) {
+        List<Msg> snapshot = List.copyOf(messages);
+        int sizeBefore = snapshot.size();
+        int totalChars = AgentContextChars.total(snapshot);
+        int cutoff = findSafeCutoff(snapshot, memoryProperties.resolveKeepRecentChars());
         if (cutoff < 0) {
             log.info("上下文压缩跳过, 找不到安全切点, 总字符: {}, 消息数: {}", totalChars, sizeBefore);
             return false;
         }
 
         // 摘要只写在下标 0，切点至少为 1
-        boolean hasSummary = isSummary(messages.get(0));
-        String existingSummary = hasSummary ? unwrap(messages.get(0)) : null;
-        List<Msg> material = new ArrayList<>(messages.subList(hasSummary ? 1 : 0, cutoff));
+        boolean hasSummary = isSummary(snapshot.get(0));
+        String existingSummary = hasSummary ? unwrap(snapshot.get(0)) : null;
+        List<Msg> material = snapshot.subList(hasSummary ? 1 : 0, cutoff);
 
         int materialChars = AgentContextChars.total(material);
 
-        List<Msg> tail = new ArrayList<>(messages.subList(cutoff, messages.size()));
+        List<Msg> tail = snapshot.subList(cutoff, snapshot.size());
 
         String summaryText = summarizer.summarize(material, existingSummary, context);
         if (StrUtil.isBlank(summaryText)) {
@@ -89,13 +96,30 @@ public class AgentContextCompactor {
         List<Msg> compacted = new ArrayList<>(tail.size() + 1);
         compacted.add(buildSummaryMsg(summaryText));
         compacted.addAll(tail);
-        messages.clear();
-        messages.addAll(compacted);
-        int totalCharsAfter = AgentContextChars.total(messages);
+        int totalCharsAfter = AgentContextChars.total(compacted);
+        synchronized (messages) {
+            if (!active.getAsBoolean() || TaskCancellation.isCancelled() || !sameMessages(messages, snapshot)) {
+                return false;
+            }
+            messages.clear();
+            messages.addAll(compacted);
+            audit(context.getUserId(), context.getSessionId(), summaryText,
+                    material.size(), materialChars, totalChars, totalCharsAfter);
+        }
         log.info("上下文压缩完成, 切点: {}, 消息数: {} -> {}, 总字符: {} -> {}",
                 cutoff, sizeBefore, messages.size(), totalChars, totalCharsAfter);
-        audit(context.getUserId(), context.getSessionId(), summaryText,
-                material.size(), materialChars, totalChars, totalCharsAfter);
+        return true;
+    }
+
+    private boolean sameMessages(List<Msg> current, List<Msg> snapshot) {
+        if (current.size() != snapshot.size()) {
+            return false;
+        }
+        for (int i = 0; i < current.size(); i++) {
+            if (current.get(i) != snapshot.get(i)) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -158,6 +182,8 @@ public class AgentContextCompactor {
      * 去掉固定说明，取回摘要正文
      */
     private String unwrap(Msg msg) {
-        return msg.getTextContent().substring(SUMMARY_HEADER.length() + 1).trim();
+        String text = msg.getTextContent();
+        int firstLine = text.indexOf('\n');
+        return firstLine >= 0 ? text.substring(firstLine + 1).trim() : text.trim();
     }
 }

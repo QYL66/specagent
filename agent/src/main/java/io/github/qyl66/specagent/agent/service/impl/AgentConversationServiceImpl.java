@@ -28,6 +28,7 @@ import io.github.qyl66.specagent.agent.controller.vo.AgentConversationVO;
 import io.github.qyl66.specagent.agent.controller.vo.AgentMessageVO;
 import io.github.qyl66.specagent.agent.dao.entity.AgentConversationDO;
 import io.github.qyl66.specagent.agent.dao.entity.AgentMessageDO;
+import io.github.qyl66.specagent.agent.dao.mapper.AgentContextCompactionMapper;
 import io.github.qyl66.specagent.agent.dao.mapper.AgentConversationMapper;
 import io.github.qyl66.specagent.agent.dao.mapper.AgentMessageMapper;
 import io.github.qyl66.specagent.agent.dto.AgentBlock;
@@ -73,6 +74,7 @@ public class AgentConversationServiceImpl implements AgentConversationService {
     private final AgentConversationMapper conversationMapper;
     private final AgentMessageMapper messageMapper;
     private final PgAgentStateStore agentStateStore;
+    private final AgentContextCompactionMapper compactionMapper;
     private final AgentRunGate runGate;
 
     @Override
@@ -344,6 +346,7 @@ public class AgentConversationServiceImpl implements AgentConversationService {
                     .eq(AgentMessageDO::getUserId, userId));
             // Agent 状态同库，随事务一起删；状态缓存由运行侧放锁前清空，这里不用管
             agentStateStore.delete(userId, conversationId);
+            compactionMapper.deleteByConversation(userId, conversationId);
         } finally {
             // 持锁到事务结束，批量删除等整批提交或回滚，期间新运行进不来
             afterCompletion(releaseLock);

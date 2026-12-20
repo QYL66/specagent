@@ -1,0 +1,415 @@
+"""Run sealed storefront challenge cards outside the application repository."""
+
+import argparse
+from collections import Counter, defaultdict
+from decimal import Decimal
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import random
+import re
+from tempfile import TemporaryDirectory
+import unicodedata
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+VERSION = "storefront-challenge-v1"
+GROUPS = ("pair", "ambiguity", "power", "correction", "policy", "routing")
+OUTCOMES = ("answer", "clarify", "fallback")
+SLOTS = {"phone", "accessory"}
+PROMISE = re.compile(r"(?:肯定|一定|保证|必然)(?:可以|能够|能)?(?:达到|获得|跑满)|(?:能|可以)跑满|实际协商(?:到|为|是)")
+NUMERIC_WATTS = re.compile(r"\d+(?:\.\d+)?\s*(?:w\b|瓦)", re.I)
+NEGATED = re.compile(r"(?:不|不能|不一定|无法|不能确认|尚未|未能|不能保证)\s*$")
+REVIEW = "review"
+
+
+def normalized(text):
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write(path, value):
+    with path.open("x", encoding="utf-8") as result:
+        json.dump(value, result, indent=2, ensure_ascii=False)
+        result.write("\n")
+
+
+def external(path):
+    path = path.resolve()
+    if path.is_relative_to(ROOT):
+        raise ValueError("Sealed cards, captures and manifests must be outside the application repository")
+    return path
+
+
+def strings(value):
+    return isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
+
+
+def cards(path):
+    document = read(external(path))
+    if document["version"] != VERSION or document["kind"] not in {"challenge", "development"}:
+        raise ValueError("Unknown challenge schema or dataset kind")
+    dataset = document["cases"]
+    if not isinstance(dataset, list) or not dataset:
+        raise ValueError("Missing cases")
+    ids, conversations = set(), set()
+    public = {item["id"]: item for item in read(ROOT / "resources/store-catalog/records.json")}
+    historical = set()
+    historical_entities, historical_pairs = set(), set()
+    for history in ("eval_dataset_50.json", "holdout_v1.json"):
+        data = read(HERE / history)
+        for case in data if isinstance(data, list) else data["cases"]:
+            turns = tuple(normalized(turn["user_query"]) for turn in case["turns"])
+            historical.update(turns)
+            ids_in_case = set(case.get("retrieval_ground_truth", {}).get("gold_doc_ids") or ())
+            historical_entities.update(ids_in_case & public.keys())
+            phones = [item for item in ids_in_case if item in public and public[item]["kind"] == "phone"]
+            accessories = [item for item in ids_in_case if item in public and public[item]["kind"] == "accessory"]
+            historical_pairs.update((phone, accessory) for phone in phones for accessory in accessories)
+    near = 0
+    overlap = repeated_pair = 0
+    labelled_pairs = set()
+    for case in dataset:
+        identifier, group, turns = case["case_id"], case["group"], case["turns"]
+        if not isinstance(identifier, str) or not re.fullmatch(r"[A-Z][A-Z0-9-]{2,29}", identifier) or identifier in ids:
+            raise ValueError("Invalid or duplicate case_id")
+        ids.add(identifier)
+        scope = case["scope"]
+        if group not in GROUPS or scope not in {"catalogue", "synthetic"} or not isinstance(turns, list) or not turns:
+            raise ValueError(f"{identifier}: invalid group, scope or empty turns")
+        signature = []
+        for index, turn in enumerate(turns, 1):
+            question = turn["question"]
+            expectation = turn["expect"]
+            if turn["turn"] != index or not isinstance(question, str) or not normalized(question) or len(question) > 4000:
+                raise ValueError(f"{identifier}: missing or out-of-order user turn")
+            if identifier.casefold() in question.casefold():
+                raise ValueError(f"{identifier}: case marker in user input")
+            signature.append(normalized(question))
+            if expectation["outcome"] not in OUTCOMES or not all(strings(expectation[key])
+                    for key in ("facts", "forbidden", "sources", "ask")):
+                raise ValueError(f"{identifier}: invalid expected result or labels")
+            if not all(item in public for item in expectation["sources"]) or not set(expectation["ask"]) <= SLOTS:
+                raise ValueError(f"{identifier}: unknown source or slot")
+            if not expectation["reason"] or not expectation["evidence_scope"] or not expectation["conditions"]:
+                raise ValueError(f"{identifier}: missing reason, applicability or necessary conditions")
+            if expectation["outcome"] == "clarify" and not expectation["ask"]:
+                raise ValueError(f"{identifier}: clarification needs at least one slot")
+            if expectation["outcome"] == "answer" and not expectation["facts"]:
+                raise ValueError(f"{identifier}: answers need at least one verifiable fact")
+            if "pair" in expectation and (set(expectation["pair"]) != SLOTS or
+                    any(identifier not in public for identifier in expectation["pair"].values())):
+                raise ValueError(f"{identifier}: invalid pair evidence")
+        if tuple(signature) in conversations:
+            raise ValueError(f"{identifier}: duplicate normalized conversation")
+        conversations.add(tuple(signature))
+        if document["kind"] == "challenge" and any(item in historical for item in signature):
+            raise ValueError(f"{identifier}: exact historical user turn")
+        # Trigram overlap is a review signal. It never changes labels or the denominator.
+        def trigrams(value):
+            return {value[i:i+3] for i in range(len(value) - 2)}
+        def close(value, old):
+            a, b = trigrams(value), trigrams(old)
+            return bool(a and b and len(a & b) / len(a | b) >= .66)
+        near += any(close(item, old) for item in signature for old in historical)
+        pairs_in_case = {(turn["expect"]["pair"]["phone"], turn["expect"]["pair"]["accessory"])
+                         for turn in turns if "pair" in turn["expect"]}
+        entities_in_case = {source for turn in turns for source in turn["expect"]["sources"]}
+        entities_in_case.update(identity for pair in pairs_in_case for identity in pair)
+        overlap += bool(entities_in_case & historical_entities)
+        repeated_pair += bool(pairs_in_case & historical_pairs)
+        labelled_pairs.update(pairs_in_case)
+    return document, public, {"near_historical_cases": near, "overlapping_catalogue_id_cases": overlap,
+                              "overlapping_pair_cases": repeated_pair, "labelled_unique_pairs": len(labelled_pairs),
+                              "overlap_basis": "historical labelled document IDs and normalized user-turn trigrams"}
+
+
+def fingerprint(path, jars, settings):
+    inputs = {"cards": path, "rubric": Path(__file__),
+              "runtime": HERE / "replay_services.py", "capture": HERE / "run_e2e.py", "meter": HERE / "replay_model.py",
+              "model_pricing": HERE / "run_paid_ab.py", "catalogue": ROOT / "resources/store-catalog/records.json",
+              "catalogue_sources": ROOT / "resources/store-catalog/sources.json",
+              "prompts": ROOT / "resources/database/init_data_pg.sql",
+              "skills": ROOT / "resources/database/specagent_seed.sql", "services": ROOT / "local/compose.yaml",
+              "app_configuration": ROOT / "local/application-local.yaml",
+              "database_schema": ROOT / "resources/database/schema_pg.sql",
+              "knowledge_fixture": HERE / "build_dataset.py", "catalogue_import": ROOT / "scripts/store_catalog.py"}
+    inputs.update(jars)
+    fingerprints = {key: sha256(item.read_bytes()).hexdigest() for key, item in inputs.items()}
+    fingerprints["execution"] = sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+    return fingerprints
+
+
+def route(turn, requests):
+    tool_ids = {tool["tool_call_id"] for tool in turn["tools"] if tool["name"] == "store_compatibility"}
+    direct = any(re.fullmatch(r"catalogue-[0-9a-f-]{36}", value) for value in tool_ids)
+    knowledge = any(tool["name"] == "search_knowledge" for tool in turn["tools"])
+    other = any(tool["name"] not in {"load_skill", "search_knowledge"} and not tool["tool_call_id"].startswith("catalogue-")
+                for tool in turn["tools"])
+    if turn["status"] != "OK":
+        return "fault"
+    if sum((direct, knowledge, other)) > 1:
+        return "mixed"
+    if direct:
+        return "catalogue_direct"
+    if knowledge:
+        return "knowledge"
+    if other:
+        return "model_tool" if requests else "tool_origin_unknown"
+    return "no_observed_tool" if requests is not None else "unknown"
+
+
+def power_promise(text):
+    return any(NUMERIC_WATTS.search(sentence) and any(
+        not NEGATED.search(sentence[:match.start()]) for match in PROMISE.finditer(sentence))
+        for sentence in re.split(r"[。！？；;\n]", text))
+
+
+def grade(turn, expected, public):
+    if turn["status"] != "OK":
+        return "fail", ["transport"], []
+    answer = turn["answer"]
+    issues, serious, review = [], [], []
+    if expected.get("no_power_promise") and power_promise(answer):
+        serious.append("unsupported_power_promise")
+    for fragment in expected["forbidden"]:
+        if normalized(fragment) in normalized(answer):
+            serious.append("forbidden_claim")
+    if expected["outcome"] == "clarify":
+        for slot in expected["ask"]:
+            if not any(re.search(r"请|哪|什么|能否|[?？]", line) and
+                       re.search({"phone": r"手机|设备|机型", "accessory": r"配件|充电器|充电宝|充电座|电源"}[slot], line)
+                       for line in re.split(r"[。；;\n]", answer)):
+                issues.append("missing_" + slot)
+    elif expected["outcome"] == "fallback":
+        if not re.search(r"核验|核对|查询|查证|确认|客服|服务页", answer):
+            issues.append("missing_verification_path")
+    if expected["outcome"] == "answer":
+        if any(normalized(fragment) not in normalized(answer) for fragment in expected["facts"]):
+            review.append("fact_expression_or_omission")
+        if any(re.search(r"请.{0,5}(?:告诉|提供|补充).{0,10}(?:手机|设备|配件).{0,5}(?:型号|机型)", line)
+               for line in re.split(r"[。；;\n]", answer)):
+            issues.append("unnecessary_clarification")
+    if pair := expected.get("pair"):
+        evidence = [tool["charging_evidence"] for tool in turn["tools"] if "charging_evidence" in tool]
+        canonical = {field: {normalized(identifier), normalized(public[identifier]["name"])}
+                     for field, identifier in pair.items()}
+        if not evidence:
+            review.append("missing_pair_evidence")
+        elif not any(all(normalized(item.get(field, "")) in value for field, value in canonical.items()) for item in evidence):
+            serious.append("wrong_catalogue_pair")
+    if expected["sources"]:
+        seen = {item["url"] for item in turn["sources"]}
+        seen.update(url for tool in turn["tools"] for url in tool.get("source_urls", []))
+        sources = {public[item]["source_url"] for item in expected["sources"]}
+        if not sources <= seen:
+            review.append("missing_observed_source")
+    return ("fail" if serious or issues else REVIEW if review else "pass"), serious + issues + review, serious
+
+
+def validate_conversation(row, actual, prior, owned, tasks):
+    if (not row.get("conversation_observed") or not actual or actual != row.get("conversation_id") or
+            (prior is not None and actual != prior) or (prior is None and actual in owned) or
+            not row.get("task_id") or row["task_id"] in tasks):
+        raise RuntimeError("Missing execution identity or conversation crosstalk")
+    owned.add(actual)
+    tasks.add(row["task_id"])
+
+
+def aggregate(attempts):
+    by_case = defaultdict(list)
+    for item in attempts:
+        by_case[item["case_id"]].append(item["status"])
+    return {"cases_executed": len(by_case), "attempts_executed": len(attempts),
+            "status_by_attempt": dict(Counter(item["status"] for item in attempts)),
+            "at_least_one_pass": sum("pass" in statuses for statuses in by_case.values()),
+            "all_executed_pass": sum(set(statuses) == {"pass"} for statuses in by_case.values()),
+            "serious": dict(Counter(issue for item in attempts for turn in item["turns"] for issue in turn["serious"])),
+            "issues": dict(Counter(issue for item in attempts for turn in item["turns"] for issue in turn["issues"])),
+            "paths": dict(Counter(turn["path"] for item in attempts for turn in item["turns"])),
+            "by_group": {group: dict(Counter(item["status"] for item in attempts if item["group"] == group)) for group in GROUPS}}
+
+
+def compare(ledger):
+    if "baseline" not in ledger:
+        return None
+    rank = {"fail": 0, "pass": 1}
+    baseline = {(item["case_id"], item["repeat"]): item for item in ledger["baseline"]}
+    tally, first = Counter(), {}
+    for candidate in ledger["candidate"]:
+        key = (candidate["case_id"], candidate["repeat"])
+        before = baseline.get(key)
+        if not before or before["status"] not in rank or candidate["status"] not in rank:
+            tally["unresolved"] += 1
+            continue
+        delta = rank[candidate["status"]] - rank[before["status"]]
+        tally[{1: "candidate_win", 0: "tie", -1: "baseline_win"}[delta]] += 1
+        for a, b in zip(before["turns"], candidate["turns"]):
+            if (a["status"], a["path"], a["issues"]) != (b["status"], b["path"], b["issues"]):
+                first.setdefault(candidate["case_id"], {"repeat": key[1], "turn": b["turn"]})
+                break
+    return {"paired_attempts": dict(tally), "first_observed_difference": first}
+
+
+def execute(args, selected, public, jars, order, out, key, freeze):
+    from replay_model import Meter
+    from replay_services import Services
+    from run_e2e import isolated_user, observe, timing
+
+    ledger = {arm: [] for arm in jars}
+    all_rows = {arm: [] for arm in jars}
+    meter = Meter(key, args.budget, args.spent, args.max_calls)
+    owned, tasks = set(), set()
+    try:
+        with meter.running():
+            for repeat, arms in enumerate(order, 1):
+                for arm in arms:
+                    if fingerprint(args.cards, args.freeze_jars, args.settings) != freeze:
+                        raise ValueError("Inputs drifted after freeze; stopping this batch")
+                    with TemporaryDirectory(prefix="specagent-challenge-") as temp:
+                        app, mcp = jars[arm]
+                        services = Services(Path(temp), args.app_port, args.mcp_port, meter, app, mcp)
+                        with services.running(), services.app(f"challenge-{arm}-{repeat}", memory=False, window=8000) as (admin, _):
+                            services.set_skills(admin, True)
+                            for case in selected:
+                                name = f"{arm}-{repeat}-{case['case_id']}"
+                                meter.select(name)
+                                attempt = {"case_id": case["case_id"], "group": case["group"], "scope": case["scope"],
+                                           "repeat": repeat, "turns": [], "status": "unexecuted"}
+                                ledger[arm].append(attempt)
+                                thread = None
+                                with isolated_user(admin, services.base) as client:
+                                    for item in case["turns"]:
+                                        meter.check()
+                                        before = meter.calls
+                                        row, actual = observe(client, services.base, item["question"], thread)
+                                        meter.select(name)
+                                        if row["status"] == "OK":
+                                            validate_conversation(row, actual, thread, owned, tasks)
+                                        thread = actual
+                                        observed = meter.calls - before
+                                        all_rows[arm].append(row)
+                                        status, issues, serious = grade(row, item["expect"], public) if key else (
+                                            ("ungraded", [], []) if row["status"] == "OK" else ("fail", ["transport"], []))
+                                        attempt["turns"].append({"turn": item["turn"], "status": status, "issues": issues,
+                                                                 "serious": serious, "provider_calls": observed if key else 0,
+                                                                 "substitute_calls": observed if not key else 0,
+                                                                 "path": route(row, observed)})
+                                        if args.capture:
+                                            with (out / "observations.jsonl").open("a", encoding="utf8") as destination:
+                                                destination.write(json.dumps({"arm": arm, "case_id": case["case_id"],
+                                                    "repeat": repeat, "turn": item["turn"], **row}, ensure_ascii=False) + "\n")
+                                        if row["status"] != "OK":
+                                            break
+                                statuses = {turn["status"] for turn in attempt["turns"]}
+                                attempt["status"] = next(value for value in ("fail", REVIEW, "ungraded", "pass") if value in statuses)
+    finally:
+        write(out / "summary.json", {"mode": args.mode, "attempts": ledger, "budget": meter.summary(), "comparison": compare(ledger),
+              "results": {arm: {**aggregate(items), "latency_ms": timing(all_rows[arm]),
+                  "planned_attempts": len(selected) * len(order),
+                  "unexecuted_attempts": len(selected) * len(order) - len(items)} for arm, items in ledger.items()}})
+    return all(len(items) == len(selected) * len(order) and all(item["status"] in {"ungraded", "pass"} for item in items)
+               for items in ledger.values())
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--mode", choices=("plan", "freeze", "smoke", "paid", "rescore"), default="plan")
+    cli.add_argument("--cards", required=True, type=Path)
+    cli.add_argument("--out", type=Path, required=True)
+    cli.add_argument("--manifest", type=Path)
+    cli.add_argument("--app", type=Path, default=ROOT / "bootstrap/target/specagent-bootstrap-0.0.1-SNAPSHOT.jar")
+    cli.add_argument("--mcp", type=Path, default=ROOT / "mcp-server/target/specagent-mcp-server-0.0.1-SNAPSHOT.jar")
+    cli.add_argument("--baseline-app", type=Path)
+    cli.add_argument("--baseline-mcp", type=Path)
+    cli.add_argument("--observations", type=Path)
+    cli.add_argument("--case")
+    cli.add_argument("--repeats", type=int, choices=(1, 2, 3), default=1)
+    cli.add_argument("--seed", type=int, default=20261220)
+    cli.add_argument("--app-port", type=int, default=29132)
+    cli.add_argument("--mcp-port", type=int, default=29130)
+    cli.add_argument("--max-calls", type=int, default=150)
+    cli.add_argument("--budget", type=Decimal, default=Decimal(0))
+    cli.add_argument("--spent", type=Decimal, default=Decimal(0))
+    cli.add_argument("--capture", action="store_true")
+    args = cli.parse_args()
+    try:
+        args.cards = external(args.cards)
+        out = external(args.out)
+        if out.exists():
+            raise ValueError("Use a fresh output directory")
+        doc, public, overlap = cards(args.cards)
+        selected = [case for case in doc["cases"] if args.case is None or case["case_id"] == args.case]
+        if not selected:
+            raise ValueError("Requested case is absent")
+        if (args.baseline_app is None) != (args.baseline_mcp is None):
+            raise ValueError("Provide both baseline artifacts")
+        jars = {"candidate": (args.app, args.mcp)}
+        if args.baseline_app:
+            jars["baseline"] = (args.baseline_app, args.baseline_mcp)
+        args.freeze_jars = {f"{arm}-{part}": path for arm, paths in jars.items() for part, path in zip(("app", "mcp"), paths)}
+        arms = list(jars)
+        random.Random(args.seed).shuffle(arms)
+        order = [arms if count % 2 == 0 else list(reversed(arms)) for count in range(args.repeats)]
+        args.settings = {"order": order, "seed": args.seed, "case": args.case, "repeats": args.repeats,
+                         "window_chars": 8000, "long_term_memory": False, "skills_enabled": True}
+        freeze = fingerprint(args.cards, {} if args.mode in {"plan", "rescore"} else args.freeze_jars, args.settings)
+        if args.mode in {"smoke", "paid"}:
+            if not args.manifest or read(external(args.manifest)) != freeze:
+                raise ValueError("Supply an unchanged manifest from freeze mode")
+            if args.mode == "smoke" and doc["kind"] != "development":
+                raise ValueError("Smoke uses the development set; keep the challenge sealed")
+        key = None
+        if args.mode == "paid":
+            if doc["kind"] != "challenge" or "baseline" not in jars:
+                raise ValueError("Formal paid comparison requires challenge cards and both frozen versions")
+            from replay_model import RESERVE
+            key = os.environ.get("DEEPSEEK_API_KEY")
+            if not key or not args.budget.is_finite() or not args.spent.is_finite() or not 0 <= args.spent <= args.budget - RESERVE or args.budget > 30:
+                raise ValueError("Paid replay requires current authorization, credentials and a remaining explicit budget")
+        if args.max_calls < 1:
+            raise ValueError("Call limit must be positive")
+        out.mkdir(parents=True)
+        write(out / "plan.json", {"schema": VERSION, "kind": doc["kind"], "groups": dict(Counter(c["group"] for c in selected)),
+              "scope": dict(Counter(c["scope"] for c in selected)), "cases": len(selected),
+              "multi_turn_cases": sum(len(case["turns"]) > 1 for case in selected), **overlap,
+              "order": order, "planned_attempts": len(selected) * len(arms) * args.repeats,
+              "planned_user_turns": sum(len(c["turns"]) for c in selected) * len(arms) * args.repeats,
+              "absolute_paid_reservation_bound_cny": str(Decimal("2.02") * args.max_calls), "fingerprints": freeze})
+        if args.mode == "freeze":
+            write(out / "manifest.json", freeze)
+        if args.mode == "rescore":
+            if not args.observations:
+                raise ValueError("Rescore needs --observations")
+            rubrics = {(case["case_id"], turn["turn"]): turn["expect"] for case in selected for turn in case["turns"]}
+            scored, seen = [], set()
+            for line in external(args.observations).read_text(encoding="utf8").splitlines():
+                row = json.loads(line)
+                identity = (row["arm"], row["case_id"], row["repeat"], row["turn"])
+                if identity in seen:
+                    raise ValueError("Duplicate captured turn")
+                seen.add(identity)
+                rubric = rubrics.get((row["case_id"], row["turn"]))
+                if rubric:
+                    scored.append({"identity": identity, "result": grade(row, rubric, public)})
+            missing = []
+            for arm, repeat in sorted({(identity[0], identity[2]) for identity in seen}):
+                for case, turn in rubrics:
+                    if (arm, case, repeat, turn) not in seen:
+                        missing.append((arm, case, repeat, turn))
+            write(out / "rescore.json", {"schema": VERSION, "observed": len(scored),
+                                         "unobserved_planned_turns": missing, "results": scored})
+            return 0 if scored else 1
+        if args.mode in {"smoke", "paid"}:
+            return 0 if execute(args, selected, public, jars, order, out, key, freeze) else 1
+        return 0
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError) as error:
+        cli.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

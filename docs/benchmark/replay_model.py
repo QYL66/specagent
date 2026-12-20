@@ -187,6 +187,9 @@ class Handler(BaseHTTPRequestHandler):
             content = "隔离复跑的受控摘要。"
         elif not body.get("stream") and "decisions" in inputs and "长期记忆" in inputs:
             content = '{"decisions":[],"explanation":"simulation"}'
+        self.simulated_response(body, content)
+
+    def simulated_response(self, body, content):
         event = {"id": "simulation-" + token_urlsafe(9), "model": MODEL, "created": int(time())}
         part = {"role": "assistant", "content": content}
         self.send_response(200)

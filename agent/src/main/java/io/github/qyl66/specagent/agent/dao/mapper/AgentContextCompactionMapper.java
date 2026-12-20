@@ -20,7 +20,12 @@
 package io.github.qyl66.specagent.agent.dao.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Param;
 import io.github.qyl66.specagent.agent.dao.entity.AgentContextCompactionDO;
 
 public interface AgentContextCompactionMapper extends BaseMapper<AgentContextCompactionDO> {
+
+    @Delete("DELETE FROM t_agent_context_compaction WHERE user_id = #{userId} AND conversation_id = #{conversationId}")
+    void deleteByConversation(@Param("userId") String userId, @Param("conversationId") String conversationId);
 }

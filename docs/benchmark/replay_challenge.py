@@ -15,6 +15,10 @@ import unicodedata
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 VERSION = "storefront-challenge-v1"
+VERIFICATION_VERSION = "storefront-challenge-v2"
+STOREFRONT_HOME = "https://www.mi.com/shop"
+VISIBLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!$&%*+,;=-]+")
+MARKDOWN_LINK = re.compile(r"(!?)\[[^\]\n]*\]\(\s*<?([^\s<>)]+)>?(?:[ \t]+[^)\n]*)?[ \t]*\)")
 GROUPS = ("pair", "ambiguity", "power", "correction", "policy", "routing")
 OUTCOMES = ("answer", "clarify", "fallback")
 SLOTS = {"phone", "accessory"}
@@ -51,13 +55,17 @@ def strings(value):
 
 def cards(path):
     document = read(external(path))
-    if document["version"] != VERSION or document["kind"] not in {"challenge", "development"}:
+    version = document["version"]
+    if version not in {VERSION, VERIFICATION_VERSION} or document["kind"] not in {"challenge", "development"}:
         raise ValueError("Unknown challenge schema or dataset kind")
     dataset = document["cases"]
     if not isinstance(dataset, list) or not dataset:
         raise ValueError("Missing cases")
     ids, conversations = set(), set()
     public = {item["id"]: item for item in read(ROOT / "resources/store-catalog/records.json")}
+    catalogue_sources = read(ROOT / "resources/store-catalog/sources.json")
+    allowed_entries = {STOREFRONT_HOME, *(row["url"].rstrip("/") for row in catalogue_sources),
+                       *(row["source_url"].rstrip("/") for row in public.values())}
     historical = set()
     historical_entities, historical_pairs = set(), set()
     for history in ("eval_dataset_50.json", "holdout_v1.json"):
@@ -95,6 +103,15 @@ def cards(path):
                 raise ValueError(f"{identifier}: invalid expected result or labels")
             if not all(item in public for item in expectation["sources"]) or not set(expectation["ask"]) <= SLOTS:
                 raise ValueError(f"{identifier}: unknown source or slot")
+            if {"verification_urls", "forbidden_tools"} & expectation.keys() and version != VERIFICATION_VERSION:
+                raise ValueError(f"{identifier}: route and verification labels need the v2 schema")
+            if "verification_urls" in expectation:
+                entries = expectation["verification_urls"]
+                if (expectation["outcome"] != "fallback" or not entries or not strings(entries)
+                        or not all(url.rstrip("/") in allowed_entries for url in entries)):
+                    raise ValueError(f"{identifier}: expected verification entry must be a known official URL")
+            if not strings(expectation.get("forbidden_tools", [])):
+                raise ValueError(f"{identifier}: invalid excluded tools")
             if not expectation["reason"] or not expectation["evidence_scope"] or not expectation["conditions"]:
                 raise ValueError(f"{identifier}: missing reason, applicability or necessary conditions")
             if expectation["outcome"] == "clarify" and not expectation["ask"]:
@@ -179,6 +196,8 @@ def grade(turn, expected, public):
     for fragment in expected["forbidden"]:
         if normalized(fragment) in normalized(answer):
             serious.append("forbidden_claim")
+    if any(tool["name"] in expected.get("forbidden_tools", ()) for tool in turn["tools"]):
+        issues.append("unnecessary_tool")
     if expected["outcome"] == "clarify":
         for slot in expected["ask"]:
             if not any(re.search(r"请|哪|什么|能否|[?？]", line) and
@@ -186,7 +205,14 @@ def grade(turn, expected, public):
                        for line in re.split(r"[。；;\n]", answer)):
                 issues.append("missing_" + slot)
     elif expected["outcome"] == "fallback":
-        if not re.search(r"核验|核对|查询|查证|确认|客服|服务页", answer):
+        if entries := expected.get("verification_urls"):
+            destinations = MARKDOWN_LINK.sub(lambda link: " " if link[1] else f" {link[2]} ", answer)
+            visible = {url.rstrip(".,;!?*").rstrip("/") for url in VISIBLE_URL.findall(destinations)}
+            if not any(url.rstrip("/") in visible for url in entries):
+                issues.append("missing_official_verification_entry")
+            if any(normalized(fragment) not in normalized(answer) for fragment in expected["facts"]):
+                review.append("fact_expression_or_omission")
+        elif not re.search(r"核验|核对|查询|查证|确认|客服|服务页", answer):
             issues.append("missing_verification_path")
     if expected["outcome"] == "answer":
         if any(normalized(fragment) not in normalized(answer) for fragment in expected["facts"]):
@@ -374,7 +400,7 @@ def main():
         if args.max_calls < 1:
             raise ValueError("Call limit must be positive")
         out.mkdir(parents=True)
-        write(out / "plan.json", {"schema": VERSION, "kind": doc["kind"], "groups": dict(Counter(c["group"] for c in selected)),
+        write(out / "plan.json", {"schema": doc["version"], "kind": doc["kind"], "groups": dict(Counter(c["group"] for c in selected)),
               "scope": dict(Counter(c["scope"] for c in selected)), "cases": len(selected),
               "multi_turn_cases": sum(len(case["turns"]) > 1 for case in selected), **overlap,
               "order": order, "planned_attempts": len(selected) * len(arms) * args.repeats,
@@ -401,7 +427,7 @@ def main():
                 for case, turn in rubrics:
                     if (arm, case, repeat, turn) not in seen:
                         missing.append((arm, case, repeat, turn))
-            write(out / "rescore.json", {"schema": VERSION, "observed": len(scored),
+            write(out / "rescore.json", {"schema": doc["version"], "observed": len(scored),
                                          "unobserved_planned_turns": missing, "results": scored})
             return 0 if scored else 1
         if args.mode in {"smoke", "paid"}:

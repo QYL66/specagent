@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from replay_challenge import VERSION, cards, grade, power_promise, route, validate_conversation, write
+from replay_challenge import STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route, validate_conversation, write
 
 
 def fixture():
@@ -60,6 +60,48 @@ class ChallengeContract(unittest.TestCase):
         row["tools"][0]["charging_evidence"]["phone"] = "device-p"
         self.assertEqual(grade(row, expectation, public)[0], "pass")
         self.assertEqual(route(row, 0), "catalogue_direct")
+
+    def test_v2_checks_visible_verification_destination_separately_from_sources(self):
+        expected = fixture()["cases"][0]["turns"][0]["expect"]
+        expected.update(outcome="fallback", verification_urls=[STOREFRONT_HOME], facts=["配件清单"],
+                        forbidden_tools=["store_compatibility"])
+        row = {"status": "OK", "answer": f"查看[官方商城]({STOREFRONT_HOME}/)的配件清单。", "sources": [], "tools": []}
+        self.assertEqual(grade(row, expected, {})[0], "pass")
+        row["tools"] = [{"name": "store_compatibility"}]
+        self.assertIn("unnecessary_tool", grade(row, expected, {})[1])
+        row["tools"] = []
+        for link in ("https://www.mi.com/shop-fake", f"[{STOREFRONT_HOME}](https://example.org)",
+                     f"https://example.org/redirect/{STOREFRONT_HOME}", f"![图标]({STOREFRONT_HOME})"):
+            with self.subTest(link=link):
+                row["answer"] = f"核对 {link} 的配件清单。"
+                self.assertIn("missing_official_verification_entry", grade(row, expected, {})[1])
+        row["answer"] = f"核对 {STOREFRONT_HOME}。"
+        self.assertEqual(grade(row, expected, {})[0], "review")
+        row["answer"] = "请去官方客服核对。"
+        row["sources"] = [{"url": STOREFRONT_HOME}]
+        self.assertIn("missing_official_verification_entry", grade(row, expected, {})[1])
+        del expected["verification_urls"]
+        self.assertEqual(grade(row, expected, {})[0], "pass")
+
+    def test_v1_rejects_v2_labels_and_v2_requires_known_entry(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc = fixture()
+            expectation = doc["cases"][0]["turns"][0]["expect"]
+            expectation.update(outcome="fallback", verification_urls=[STOREFRONT_HOME])
+            path = root / "v1.json"
+            write(path, doc)
+            with self.assertRaises(ValueError):
+                cards(path)
+            doc["version"] = VERIFICATION_VERSION
+            path = root / "v2.json"
+            write(path, doc)
+            self.assertEqual(cards(path)[0]["version"], VERIFICATION_VERSION)
+            expectation["verification_urls"] = ["https://example.org"]
+            path = root / "v2-unknown.json"
+            write(path, doc)
+            with self.assertRaises(ValueError):
+                cards(path)
 
     def test_reject_crosstalk_and_duplicate_tasks(self):
         owned, tasks = set(), set()

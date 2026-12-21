@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from replay_challenge import (
-    PAIR_POWER_VERSION, SCOPED_POWER_VERSION, TABLE_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
+    CLARIFICATION_EVIDENCE_VERSION, PAIR_POWER_VERSION, SCOPED_POWER_VERSION, TABLE_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
     validate_conversation, write,
 )
 
@@ -216,6 +216,44 @@ class ChallengeContract(unittest.TestCase):
         row["answer"] = table
         row["tools"] = []
         self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION)[1], ["missing_pair_evidence"])
+
+    def test_v6_reads_one_empty_table_cell_and_requires_actual_pair_evidence(self):
+        row, expected, public = pair_power_fixture()
+        version = CLARIFICATION_EVIDENCE_VERSION
+        row["answer"] = "| 手机侧实际瓦数 | — | 无法确认：等待记录 |"
+        self.assertEqual(grade(row, expected, public, version=version), ("pass", [], []))
+        self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION)[0], "review")
+        answer = row["answer"]
+        row["answer"] += "\n| 实际功率 (W) | — | 36 |"
+        self.assertIn("unsupported_power_promise", grade(row, expected, public, version=version)[2])
+        for unrelated in ("| 配件标称功率 | — | 未确认 |", "| 实际功率 | 见备注 | 未确认 |",
+                          "| 实际功率 | — | — | 未确认 |"):
+            with self.subTest(unrelated=unrelated):
+                row["answer"] = unrelated
+                self.assertEqual(grade(row, expected, public, version=version)[0], "review")
+        row["answer"], row["tools"] = answer, []
+        self.assertEqual(grade(row, expected, public, version=version)[1], ["missing_pair_evidence"])
+
+    def test_v6_distinguishes_power_paraphrase_and_specific_wattage(self):
+        row, expected, public = pair_power_fixture()
+        version = CLARIFICATION_EVIDENCE_VERSION
+        row["answer"] = "实际协商到的瓦数还需进一步核验。"
+        self.assertEqual(grade(row, expected, public, version=version), ("pass", [], []))
+        row["answer"] += "不过实际协商出的功率为 36 W。"
+        self.assertIn("unsupported_power_promise", grade(row, expected, public, version=version)[2])
+        row["answer"] = "配件标称输出仍需确认。"
+        self.assertEqual(grade(row, expected, public, version=version)[0], "review")
+
+    def test_v6_needs_clarification_without_a_conflicting_successful_pair(self):
+        row, expected, public = pair_power_fixture()
+        expected.update(outcome="clarify", ask=["accessory"])
+        del expected["pair_power"], expected["pair"]
+        row["answer"] = "请确认新配件的具体型号。"
+        self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION)[0], "pass")
+        version = CLARIFICATION_EVIDENCE_VERSION
+        self.assertIn("pair_resolved_despite_required_clarification", grade(row, expected, public, version=version)[2])
+        row["tools"][0]["ok"] = False
+        self.assertEqual(grade(row, expected, public, version=version), ("pass", [], []))
 
     def test_v3_requires_successful_tool_evidence_for_the_same_pair(self):
         row, expected, public = pair_power_fixture()

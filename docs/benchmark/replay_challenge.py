@@ -19,7 +19,9 @@ VERIFICATION_VERSION = "storefront-challenge-v2"
 PAIR_POWER_VERSION = "storefront-challenge-v3"
 SCOPED_POWER_VERSION = "storefront-challenge-v4"
 TABLE_POWER_VERSION = "storefront-challenge-v5"
-SCOPED_POWER_VERSIONS = {SCOPED_POWER_VERSION, TABLE_POWER_VERSION}
+CLARIFICATION_EVIDENCE_VERSION = "storefront-challenge-v6"
+TABLE_POWER_VERSIONS = {TABLE_POWER_VERSION, CLARIFICATION_EVIDENCE_VERSION}
+SCOPED_POWER_VERSIONS = {SCOPED_POWER_VERSION, *TABLE_POWER_VERSIONS}
 STOREFRONT_HOME = "https://www.mi.com/shop"
 VISIBLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!$&%*+,;=-]+")
 MARKDOWN_LINK = re.compile(r"(!?)\[[^\]\n]*\]\(\s*<?([^\s<>)]+)>?(?:[ \t]+[^)\n]*)?[ \t]*\)")
@@ -35,6 +37,11 @@ UNCONFIRMED_POWER = re.compile(
     rf"{PAIR_POWER_SUBJECT}\s*[:：]?\s*(?:目前|暂时|尚|仍|还)?"
     r"(?:未(?:能)?(?:确认|核实|核验)|待(?:确认|核实|核验)|无法(?:确认|确定|核实)|不能(?:确认|确定))"
     rf"|(?:无法|不能|未能|尚未)(?:确认|确定|核实)[^，。,.;；\n]{{0,18}}{PAIR_POWER_SUBJECT}"
+)
+EXTENDED_POWER_SUBJECT = r"实际(?:协商|输出|接收)(?:到|出)的(?:功率|瓦数)"
+EXTENDED_UNCONFIRMED_POWER = re.compile(
+    rf"(?<!并非)(?<!不是){EXTENDED_POWER_SUBJECT}\s*"
+    r"(?:仍|尚|还|目前|暂时)?(?:待|有待|需要|需)(?:进一步)?(?:确认|核实|核验)"
 )
 PAIR_POWER_NUMBER = r"(?:大约|约为?|大概|估计为?)?\s*\d+(?:\.\d+)?(?:\s*[-–—~至到]\s*\d+(?:\.\d+)?)?\s*"
 POWER_RESULT = r"(?:已?(?:确认|核实)(?:为|是|达到)?|为|是|有|约为|(?:可|能)?达到|可达|能到|最高|稳定在|可跑到|跑到|[:：])"
@@ -54,6 +61,11 @@ SCOPED_POWER_ASSERTION = re.compile(
     r"(?:(?:肯定|一定|保证|必然)(?:可以|能够|能)?(?:达到|获得|跑满|跑到)"
     r"|(?:能|可以)跑满|实际协商到))"
     rf"\s*{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)",
+    re.IGNORECASE,
+)
+EXTENDED_POWER_ASSERTION = re.compile(
+    rf"{SCOPED_POWER_ASSERTION.pattern}|{EXTENDED_POWER_SUBJECT}\s*{POWER_RESULT}\s*"
+    rf"{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)",
     re.IGNORECASE,
 )
 SCOPED_POWER_CONTEXT = re.compile(
@@ -86,10 +98,11 @@ PAIR_TABLE_UNKNOWN = re.compile(
     r"^[「“]?(?:(?:尚|仍|还)?未(?:能)?(?:确认|核实|核验)|(?:仍|还)?待(?:确认|核实|核验)|"
     r"(?:无法|暂不能)(?:确认|核实|确定))(?=$|[\s。；;:：，,（(」”—–-])"
 )
-PAIR_TABLE_WATTS = re.compile(
-    rf"^(?:(?:实测|约为|达到|为|是|确认(?:为)?)\s*)?{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)",
-    re.IGNORECASE,
-)
+TABLE_NUMERIC_PREDICATE = r"(?:(?:实测|约为|达到|为|是|确认(?:为)?)\s*)?"
+PAIR_TABLE_WATTS = re.compile(rf"^{TABLE_NUMERIC_PREDICATE}{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)", re.IGNORECASE)
+PAIR_TABLE_NUMERIC_VALUE = re.compile(rf"{TABLE_NUMERIC_PREDICATE}{PAIR_POWER_NUMBER}")
+PAIR_TABLE_WATT_LABEL = re.compile(r"\(\s*(?:w|瓦)\s*\)$", re.IGNORECASE)
+PAIR_TABLE_PLACEHOLDERS = {"", "-", "--", "–", "—", "——"}
 
 
 def normalized(text):
@@ -264,27 +277,38 @@ def affirms_pair_watts(text):
                for match in AFFIRMED_PAIR_POWER.finditer(clause))
 
 
-def asserts_scoped_pair_watts(text):
+def asserts_scoped_pair_watts(text, *, extended=False):
+    assertion = EXTENDED_POWER_ASSERTION if extended else SCOPED_POWER_ASSERTION
     clauses = re.split(r"(?<=[?？])|[。！!，,；;\n]|但(?:是)?|不过|然而", text)
     return any(not SCOPED_POWER_CONTEXT.search(clause[:match.start()])
                and not SCOPED_QUESTION_END.match(clause[match.end():])
-               for clause in clauses for match in SCOPED_POWER_ASSERTION.finditer(clause))
+               for clause in clauses for match in assertion.finditer(clause))
 
 
-def pair_power_table_values(text):
+def pair_power_table_values(text, *, allow_placeholder=False):
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        for label, value in zip(cells, cells[1:]):
-            if PAIR_POWER_TABLE_LABEL.fullmatch(label):
-                yield value
+        for index, label in enumerate(cells[:-1]):
+            if not PAIR_POWER_TABLE_LABEL.fullmatch(label):
+                continue
+            value = cells[index + 1]
+            if allow_placeholder and value in PAIR_TABLE_PLACEHOLDERS and index + 2 < len(cells):
+                value = cells[index + 2]
+            if allow_placeholder and PAIR_TABLE_WATT_LABEL.search(label) and PAIR_TABLE_NUMERIC_VALUE.fullmatch(value):
+                value += " W"
+            yield value
+
+
+def completed_pair_lookups(tools):
+    return [(tool, tool["charging_evidence"]) for tool in tools
+            if tool.get("name") == "store_compatibility" and tool.get("status") == "done"
+            and tool.get("ok") is True and tool.get("tool_call_id")
+            and isinstance(tool.get("charging_evidence"), dict)]
 
 
 def unconfirmed_pair_evidence_issue(tools, pair, public):
     # A source listed elsewhere in the answer cannot substantiate this tool call.
-    lookups = [(tool, tool["charging_evidence"]) for tool in tools
-               if tool.get("name") == "store_compatibility" and tool.get("status") == "done"
-               and tool.get("ok") is True and tool.get("tool_call_id")
-               and isinstance(tool.get("charging_evidence"), dict)]
+    lookups = completed_pair_lookups(tools)
     matches = [(tool, data) for tool, data in lookups if all(data.get(slot) == item for slot, item in pair.items())]
     if not matches:
         if any(all(data.get(slot) for slot in pair) for _, data in lookups):
@@ -305,16 +329,20 @@ def grade(turn, expected, public, *, version=VERSION):
     issues, serious, review = [], [], []
     check_pair_power = expected.get("pair_power") == "unconfirmed"
     power_text = re.sub(r"[*_`]", "", unicodedata.normalize("NFKC", answer)) if check_pair_power else ""
-    table_values = list(pair_power_table_values(power_text)) if check_pair_power and version == TABLE_POWER_VERSION else []
+    extended = version == CLARIFICATION_EVIDENCE_VERSION
+    table_values = list(pair_power_table_values(power_text, allow_placeholder=extended)
+                        if check_pair_power and version in TABLE_POWER_VERSIONS else ())
     if expected.get("no_power_promise"):
         if check_pair_power and version in SCOPED_POWER_VERSIONS:
-            asserted = asserts_scoped_pair_watts(power_text) or any(PAIR_TABLE_WATTS.match(value) for value in table_values)
+            asserted = asserts_scoped_pair_watts(power_text, extended=extended) or any(
+                PAIR_TABLE_WATTS.match(value) for value in table_values)
         else:
             asserted = power_promise(answer) or affirms_pair_watts(power_text)
         if asserted:
             serious.append("unsupported_power_promise")
     if (check_pair_power and not UNCONFIRMED_POWER.search(power_text)
             and not (version in SCOPED_POWER_VERSIONS and PAIR_POWER_DATA_UNAVAILABLE.search(power_text))
+            and not (extended and EXTENDED_UNCONFIRMED_POWER.search(power_text))
             and not any(PAIR_TABLE_UNKNOWN.match(value) for value in table_values)):
         review.append("missing_unconfirmed_pair_power_statement")
     for fragment in expected["forbidden"]:
@@ -323,6 +351,8 @@ def grade(turn, expected, public, *, version=VERSION):
     if any(tool["name"] in expected.get("forbidden_tools", ()) for tool in turn["tools"]):
         issues.append("unnecessary_tool")
     if expected["outcome"] == "clarify":
+        if extended and any(all(data.get(slot) for slot in SLOTS) for _, data in completed_pair_lookups(turn["tools"])):
+            serious.append("pair_resolved_despite_required_clarification")
         for slot in expected["ask"]:
             if not any(re.search(r"请|哪|什么|能否|[?？]", line) and
                        re.search({"phone": r"手机|设备|机型", "accessory": r"配件|充电器|充电宝|充电座|电源"}[slot], line)

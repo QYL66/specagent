@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from replay_challenge import (
-    PAIR_POWER_VERSION, SCOPED_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
+    PAIR_POWER_VERSION, SCOPED_POWER_VERSION, TABLE_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
     validate_conversation, write,
 )
 
@@ -196,6 +196,27 @@ class ChallengeContract(unittest.TestCase):
                     flags = grade(row, expected, public, version=SCOPED_POWER_VERSION)[2]
                     self.assertIn("unsupported_power_promise", flags)
 
+    def test_v5_scores_an_adjacent_actual_power_table_cell_with_tool_evidence(self):
+        row, expected, public = pair_power_fixture()
+        table = ("| 字段 | 当前值 | 备注 |\n| --- | --- | --- |\n"
+                 "| 这组配对的实际功率 | **未确认**：等待测量 | 目录只给厂商标称 |")
+        row["answer"] = table
+        self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION), ("pass", [], []))
+        self.assertEqual(grade(row, expected, public, version=SCOPED_POWER_VERSION)[0], "review")
+        row["answer"] = "| 该组合实际协商功率 | **待确认**——需要实测 |"
+        self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION), ("pass", [], []))
+        for unrelated in ("| 配件标称功率 | 未确认 |", "| 实际协商功率 | 见备注 | 未确认 |",
+                          "| 实际功率 | 已确认 |\n| 核验来源 | 未确认 |"):
+            with self.subTest(unrelated=unrelated):
+                row["answer"] = unrelated
+                self.assertIn("missing_unconfirmed_pair_power_statement",
+                              grade(row, expected, public, version=TABLE_POWER_VERSION)[1])
+        row["answer"] = table + "\n| 手机端实际充电功率 (W) | 约 42 W |"
+        self.assertIn("unsupported_power_promise", grade(row, expected, public, version=TABLE_POWER_VERSION)[2])
+        row["answer"] = table
+        row["tools"] = []
+        self.assertEqual(grade(row, expected, public, version=TABLE_POWER_VERSION)[1], ["missing_pair_evidence"])
+
     def test_v3_requires_successful_tool_evidence_for_the_same_pair(self):
         row, expected, public = pair_power_fixture()
         lookup = row["tools"][0]
@@ -235,6 +256,10 @@ class ChallengeContract(unittest.TestCase):
             doc["version"] = SCOPED_POWER_VERSION
             write(v4_path, doc)
             self.assertEqual(cards(v4_path)[0]["version"], SCOPED_POWER_VERSION)
+            doc["version"] = TABLE_POWER_VERSION
+            v5_path = root / "v5.json"
+            write(v5_path, doc)
+            self.assertEqual(cards(v5_path)[0]["version"], TABLE_POWER_VERSION)
             doc["version"] = PAIR_POWER_VERSION
             for i, override in enumerate((
                     {"pair": {"phone": "pb2165", "accessory": "redmi-k90"}},

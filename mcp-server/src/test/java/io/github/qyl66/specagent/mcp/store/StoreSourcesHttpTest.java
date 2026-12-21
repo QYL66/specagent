@@ -88,6 +88,17 @@ class StoreSourcesHttpTest {
         assertThat(unidentified.sources()).isEmpty();
         assertThat(unidentified.text()).contains("手机和充电配件具体型号", "系统设置", "铭牌", "只能缩小范围",
                 "实际协商功率待确认");
+        var reformatted = catalogue.compatibilityForTurns(List.of(
+                "活动登记中有 Xiaomi 17 和小米100W双口车载充电器套装 (1A1C)。麻烦把说明改成可打印的核验记录。"));
+        assertThat(reformatted.clarification()).isFalse();
+        assertThat(reformatted.chargingEvidence()).containsEntry("phone", "xiaomi-17")
+                .containsEntry("accessory", "mi-product-19586").containsEntry("level", "no_pair_data");
+        assertThat(reformatted.sources()).hasSize(2);
+        var unknownReplacement = catalogue.compatibilityForTurns(List.of(
+                "原来登记了 Xiaomi 17 和小米100W双口车载充电器套装 (1A1C)，手机改成未收录的新样机。"));
+        assertThat(unknownReplacement.clarification()).isTrue();
+        assertThat(unknownReplacement.chargingEvidence()).doesNotContainKeys("phone", "accessory");
+
         var carCharger = catalogue.compatibilityForTurns(List.of("车充型号是小米1A1C 100W。",
                 "米17普通款用个车充，能跑100W吗？"));
         assertThat(carCharger.chargingEvidence()).containsEntry("phone", "xiaomi-17")

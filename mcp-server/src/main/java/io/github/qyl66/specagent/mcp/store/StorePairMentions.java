@@ -35,6 +35,10 @@ final class StorePairMentions {
     private static final Pattern RESET_SCOPE = Pattern.compile(
             "帮(?:同事|朋友|家人)|替(?:别人|朋友|同事)|给(?:我爸|我妈|同事|朋友)|另一个人|换一组|换个(?:问题|搭配)|上一组不算");
     private static final Pattern CORRECTION = Pattern.compile("不是.+?(?:而是|[，,]是)|原来是.+?(?:现在是|改成)|改用|改成|换成");
+    private static final Pattern OUTPUT_FORMAT = Pattern.compile(
+            "\\s*(?:一[份张段页版]|可(?:签字|打印|归档|留档)的?)?\\s*"
+                    + "(?:(?:正式|书面|简明|核验|核对|验收|汇总)的?\\s*){0,3}"
+                    + "(?:记录|报告|表格|清单|说明|表单|备注)(?=$|[\\s，,。！？!?；;：:、])");
     static final int USER_TURN_LIMIT = 6;
     private static final Pattern RETURN_TO_FIRST = Pattern.compile(
             "(?:还是|仍用|改回|换回|恢复为?|用回|回到|沿用)(?:是|用)?\\s*(?:第[一1](?:轮|次)|最初|一开始|起初|开头)"
@@ -60,6 +64,11 @@ final class StorePairMentions {
             int slotCorrection = -1;
             while (correction.find()) {
                 int end = correction.end();
+                // Asking for a different document format leaves the named products in scope.
+                if (("改成".equals(correction.group()) || "换成".equals(correction.group()))
+                        && OUTPUT_FORMAT.matcher(utterance).region(end, utterance.length()).lookingAt()) {
+                    continue;
+                }
                 if (firstCorrection < 0) {
                     firstCorrection = end;
                 }

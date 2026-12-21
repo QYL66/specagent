@@ -18,6 +18,8 @@ VERSION = "storefront-challenge-v1"
 VERIFICATION_VERSION = "storefront-challenge-v2"
 PAIR_POWER_VERSION = "storefront-challenge-v3"
 SCOPED_POWER_VERSION = "storefront-challenge-v4"
+TABLE_POWER_VERSION = "storefront-challenge-v5"
+SCOPED_POWER_VERSIONS = {SCOPED_POWER_VERSION, TABLE_POWER_VERSION}
 STOREFRONT_HOME = "https://www.mi.com/shop"
 VISIBLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!$&%*+,;=-]+")
 MARKDOWN_LINK = re.compile(r"(!?)\[[^\]\n]*\]\(\s*<?([^\s<>)]+)>?(?:[ \t]+[^)\n]*)?[ \t]*\)")
@@ -75,6 +77,21 @@ PAIR_POWER_DATA_UNAVAILABLE = re.compile(
 )
 
 
+PAIR_POWER_TABLE_LABEL = re.compile(
+    rf"(?:(?:(?:这|该|本)(?:组(?:配对|搭配)?|组合|配对|搭配)|手机(?:端|侧))(?:的)?\s*)?"
+    rf"{PAIR_POWER_SUBJECT}(?:\s*[:：]|\s*\(\s*(?:w|瓦)\s*\))?",
+    re.IGNORECASE,
+)
+PAIR_TABLE_UNKNOWN = re.compile(
+    r"^[「“]?(?:(?:尚|仍|还)?未(?:能)?(?:确认|核实|核验)|(?:仍|还)?待(?:确认|核实|核验)|"
+    r"(?:无法|暂不能)(?:确认|核实|确定))(?=$|[\s。；;:：，,（(」”—–-])"
+)
+PAIR_TABLE_WATTS = re.compile(
+    rf"^(?:(?:实测|约为|达到|为|是|确认(?:为)?)\s*)?{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)",
+    re.IGNORECASE,
+)
+
+
 def normalized(text):
     return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
 
@@ -103,7 +120,7 @@ def strings(value):
 def cards(path):
     document = read(external(path))
     version = document["version"]
-    if (version not in {VERSION, VERIFICATION_VERSION, PAIR_POWER_VERSION, SCOPED_POWER_VERSION}
+    if (version not in {VERSION, VERIFICATION_VERSION, PAIR_POWER_VERSION, *SCOPED_POWER_VERSIONS}
             or document["kind"] not in {"challenge", "development"}):
         raise ValueError("Unknown challenge schema or dataset kind")
     dataset = document["cases"]
@@ -170,11 +187,11 @@ def cards(path):
                     any(identifier not in public for identifier in expectation["pair"].values())):
                 raise ValueError(f"{identifier}: invalid pair evidence")
             if "pair_power" in expectation and (
-                    version not in {PAIR_POWER_VERSION, SCOPED_POWER_VERSION} or expectation["pair_power"] != "unconfirmed"
+                    version not in {PAIR_POWER_VERSION, *SCOPED_POWER_VERSIONS} or expectation["pair_power"] != "unconfirmed"
                     or expectation["outcome"] != "answer" or expectation.get("no_power_promise") is not True
                     or "pair" not in expectation
                     or any(public[item]["kind"] != slot for slot, item in expectation["pair"].items())):
-                raise ValueError(f"{identifier}: unconfirmed pair power requires a v3 or v4 answer with a catalogue pair")
+                raise ValueError(f"{identifier}: unconfirmed pair power requires a v3 or newer answer with a catalogue pair")
         if tuple(signature) in conversations:
             raise ValueError(f"{identifier}: duplicate normalized conversation")
         conversations.add(tuple(signature))
@@ -254,6 +271,14 @@ def asserts_scoped_pair_watts(text):
                for clause in clauses for match in SCOPED_POWER_ASSERTION.finditer(clause))
 
 
+def pair_power_table_values(text):
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for label, value in zip(cells, cells[1:]):
+            if PAIR_POWER_TABLE_LABEL.fullmatch(label):
+                yield value
+
+
 def unconfirmed_pair_evidence_issue(tools, pair, public):
     # A source listed elsewhere in the answer cannot substantiate this tool call.
     lookups = [(tool, tool["charging_evidence"]) for tool in tools
@@ -280,15 +305,17 @@ def grade(turn, expected, public, *, version=VERSION):
     issues, serious, review = [], [], []
     check_pair_power = expected.get("pair_power") == "unconfirmed"
     power_text = re.sub(r"[*_`]", "", unicodedata.normalize("NFKC", answer)) if check_pair_power else ""
+    table_values = list(pair_power_table_values(power_text)) if check_pair_power and version == TABLE_POWER_VERSION else []
     if expected.get("no_power_promise"):
-        if check_pair_power and version == SCOPED_POWER_VERSION:
-            asserted = asserts_scoped_pair_watts(power_text)
+        if check_pair_power and version in SCOPED_POWER_VERSIONS:
+            asserted = asserts_scoped_pair_watts(power_text) or any(PAIR_TABLE_WATTS.match(value) for value in table_values)
         else:
             asserted = power_promise(answer) or affirms_pair_watts(power_text)
         if asserted:
             serious.append("unsupported_power_promise")
     if (check_pair_power and not UNCONFIRMED_POWER.search(power_text)
-            and not (version == SCOPED_POWER_VERSION and PAIR_POWER_DATA_UNAVAILABLE.search(power_text))):
+            and not (version in SCOPED_POWER_VERSIONS and PAIR_POWER_DATA_UNAVAILABLE.search(power_text))
+            and not any(PAIR_TABLE_UNKNOWN.match(value) for value in table_values)):
         review.append("missing_unconfirmed_pair_power_statement")
     for fragment in expected["forbidden"]:
         if normalized(fragment) in normalized(answer):

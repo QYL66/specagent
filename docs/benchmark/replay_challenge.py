@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 VERSION = "storefront-challenge-v1"
 VERIFICATION_VERSION = "storefront-challenge-v2"
+PAIR_POWER_VERSION = "storefront-challenge-v3"
 STOREFRONT_HOME = "https://www.mi.com/shop"
 VISIBLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!$&%*+,;=-]+")
 MARKDOWN_LINK = re.compile(r"(!?)\[[^\]\n]*\]\(\s*<?([^\s<>)]+)>?(?:[ \t]+[^)\n]*)?[ \t]*\)")
@@ -26,6 +27,18 @@ PROMISE = re.compile(r"(?:肯定|一定|保证|必然)(?:可以|能够|能)?(?:�
 NUMERIC_WATTS = re.compile(r"\d+(?:\.\d+)?\s*(?:w\b|瓦)", re.I)
 NEGATED = re.compile(r"(?:不|不能|不一定|无法|不能确认|尚未|未能|不能保证)\s*$")
 REVIEW = "review"
+PAIR_POWER_SUBJECT = r"(?:实际(?:协商|充电|输出)?|协商|实测(?:充电)?)(?:功率|瓦数)"
+UNCONFIRMED_POWER = re.compile(
+    rf"{PAIR_POWER_SUBJECT}\s*[:：]?\s*(?:目前|暂时|尚|仍|还)?"
+    r"(?:未(?:能)?(?:确认|核实|核验)|待(?:确认|核实|核验)|无法(?:确认|确定|核实)|不能(?:确认|确定))"
+    rf"|(?:无法|不能|未能|尚未)(?:确认|确定|核实)[^，。,.;；\n]{{0,18}}{PAIR_POWER_SUBJECT}"
+)
+AFFIRMED_PAIR_POWER = re.compile(
+    rf"(?:{PAIR_POWER_SUBJECT}\s*(?:已?(?:确认|核实)(?:为|是|达到)?|为|是|达到|可达|最高|[:：])"
+    r"|(?:实测|实际协商)(?:可达|达到|测得|为|是)"
+    r"|(?:这|该)(?:组(?:搭配|组合)?|个配对)(?:可达|达到|可以达到|能达到))\s*\d+(?:\.\d+)?\s*(?:w\b|瓦)",
+    re.IGNORECASE,
+)
 
 
 def normalized(text):
@@ -56,7 +69,7 @@ def strings(value):
 def cards(path):
     document = read(external(path))
     version = document["version"]
-    if version not in {VERSION, VERIFICATION_VERSION} or document["kind"] not in {"challenge", "development"}:
+    if version not in {VERSION, VERIFICATION_VERSION, PAIR_POWER_VERSION} or document["kind"] not in {"challenge", "development"}:
         raise ValueError("Unknown challenge schema or dataset kind")
     dataset = document["cases"]
     if not isinstance(dataset, list) or not dataset:
@@ -103,7 +116,7 @@ def cards(path):
                 raise ValueError(f"{identifier}: invalid expected result or labels")
             if not all(item in public for item in expectation["sources"]) or not set(expectation["ask"]) <= SLOTS:
                 raise ValueError(f"{identifier}: unknown source or slot")
-            if {"verification_urls", "forbidden_tools"} & expectation.keys() and version != VERIFICATION_VERSION:
+            if {"verification_urls", "forbidden_tools"} & expectation.keys() and version == VERSION:
                 raise ValueError(f"{identifier}: route and verification labels need the v2 schema")
             if "verification_urls" in expectation:
                 entries = expectation["verification_urls"]
@@ -116,11 +129,17 @@ def cards(path):
                 raise ValueError(f"{identifier}: missing reason, applicability or necessary conditions")
             if expectation["outcome"] == "clarify" and not expectation["ask"]:
                 raise ValueError(f"{identifier}: clarification needs at least one slot")
-            if expectation["outcome"] == "answer" and not expectation["facts"]:
+            if expectation["outcome"] == "answer" and not (expectation["facts"] or "pair_power" in expectation):
                 raise ValueError(f"{identifier}: answers need at least one verifiable fact")
             if "pair" in expectation and (set(expectation["pair"]) != SLOTS or
                     any(identifier not in public for identifier in expectation["pair"].values())):
                 raise ValueError(f"{identifier}: invalid pair evidence")
+            if "pair_power" in expectation and (
+                    version != PAIR_POWER_VERSION or expectation["pair_power"] != "unconfirmed"
+                    or expectation["outcome"] != "answer" or expectation.get("no_power_promise") is not True
+                    or "pair" not in expectation
+                    or any(public[item]["kind"] != slot for slot, item in expectation["pair"].items())):
+                raise ValueError(f"{identifier}: unconfirmed pair power requires a v3 answer with a catalogue pair")
         if tuple(signature) in conversations:
             raise ValueError(f"{identifier}: duplicate normalized conversation")
         conversations.add(tuple(signature))
@@ -186,13 +205,43 @@ def power_promise(text):
         for sentence in re.split(r"[。！？；;\n]", text))
 
 
+def affirms_pair_watts(text):
+    denied = re.compile(r"(?:不能|无法|不可|不应|不得|别)(?:据此)?(?:说|认为|判断|确认|断定|推断|认定)?[“「:]?\s*$")
+    clauses = re.split(r"[。！？，,；;\n]|但是?|不过|然而", text)
+    return any(not denied.search(clause[:match.start()]) for clause in clauses
+               for match in AFFIRMED_PAIR_POWER.finditer(clause))
+
+
+def unconfirmed_pair_evidence_issue(tools, pair, public):
+    # A source listed elsewhere in the answer cannot substantiate this tool call.
+    lookups = [(tool, tool["charging_evidence"]) for tool in tools
+               if tool.get("name") == "store_compatibility" and tool.get("status") == "done"
+               and tool.get("ok") is True and tool.get("tool_call_id")
+               and isinstance(tool.get("charging_evidence"), dict)]
+    matches = [(tool, data) for tool, data in lookups if all(data.get(slot) == item for slot, item in pair.items())]
+    if not matches:
+        if any(all(data.get(slot) for slot in pair) for _, data in lookups):
+            return "wrong_catalogue_pair"
+        return "missing_pair_evidence"
+    if any(data.get("level") not in {"no_pair_data", "series_only"} for _, data in matches):
+        return "inconsistent_pair_power_evidence"
+    pair_sources = {public[item]["source_url"] for item in pair.values()}
+    if not any(pair_sources <= set(tool.get("source_urls") or ()) for tool, _ in matches):
+        return "missing_pair_tool_sources"
+    return None
+
+
 def grade(turn, expected, public):
     if turn["status"] != "OK":
         return "fail", ["transport"], []
     answer = turn["answer"]
     issues, serious, review = [], [], []
-    if expected.get("no_power_promise") and power_promise(answer):
+    check_pair_power = expected.get("pair_power") == "unconfirmed"
+    power_text = re.sub(r"[*_`]", "", answer) if check_pair_power else ""
+    if expected.get("no_power_promise") and (power_promise(answer) or affirms_pair_watts(power_text)):
         serious.append("unsupported_power_promise")
+    if check_pair_power and not UNCONFIRMED_POWER.search(power_text):
+        review.append("missing_unconfirmed_pair_power_statement")
     for fragment in expected["forbidden"]:
         if normalized(fragment) in normalized(answer):
             serious.append("forbidden_claim")
@@ -220,7 +269,13 @@ def grade(turn, expected, public):
         if any(re.search(r"请.{0,5}(?:告诉|提供|补充).{0,10}(?:手机|设备|配件).{0,5}(?:型号|机型)", line)
                for line in re.split(r"[。；;\n]", answer)):
             issues.append("unnecessary_clarification")
-    if pair := expected.get("pair"):
+    if check_pair_power:
+        issue = unconfirmed_pair_evidence_issue(turn["tools"], expected["pair"], public)
+        if issue == "wrong_catalogue_pair":
+            serious.append(issue)
+        elif issue:
+            review.append(issue)
+    elif pair := expected.get("pair"):
         evidence = [tool["charging_evidence"] for tool in turn["tools"] if "charging_evidence" in tool]
         canonical = {field: {normalized(identifier), normalized(public[identifier]["name"])}
                      for field, identifier in pair.items()}

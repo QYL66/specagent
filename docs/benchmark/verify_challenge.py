@@ -5,7 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from replay_challenge import STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route, validate_conversation, write
+from replay_challenge import (
+    PAIR_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
+    validate_conversation, write,
+)
 
 
 def fixture():
@@ -16,6 +19,18 @@ def fixture():
         {"case_id": f"CHECK-{index:02}", "scope": "synthetic", "group": "ambiguity",
          "turns": [{"turn": 1, "question": f"请帮我核对第 {index} 个隔离夹具。", "expect": deepcopy(expectation)}]}
         for index in range(36)]}
+
+
+def pair_power_fixture():
+    expected = fixture()["cases"][0]["turns"][0]["expect"]
+    expected.update(outcome="answer", ask=[], pair_power="unconfirmed", pair={"phone": "phone-p", "accessory": "plug-q"})
+    public = {"phone-p": {"source_url": "https://example.org/phone-p"},
+              "plug-q": {"source_url": "https://example.org/plug-q"}}
+    urls = [item["source_url"] for item in public.values()]
+    lookup = {"name": "store_compatibility", "tool_call_id": "call-test", "ok": True, "status": "done", "source_urls": urls,
+              "charging_evidence": {"level": "no_pair_data", "phone": "phone-p", "accessory": "plug-q"}}
+    row = {"status": "OK", "answer": "实际协商功率待确认。", "tools": [lookup], "sources": [{"url": url} for url in urls]}
+    return row, expected, public
 
 
 class ChallengeContract(unittest.TestCase):
@@ -102,6 +117,69 @@ class ChallengeContract(unittest.TestCase):
             write(path, doc)
             with self.assertRaises(ValueError):
                 cards(path)
+
+    def test_v3_recognizes_bounded_equivalent_pair_power_statements(self):
+        row, expected, public = pair_power_fixture()
+        for answer in ("这组实际协商功率未确认。", "**实际协商功率待确认**。",
+                       "实际充电功率：暂时无法确定。", "尚未核实本组合的实际瓦数。",
+                       "不能说实际功率为 60 W，实际协商功率仍待核实。"):
+            with self.subTest(answer=answer):
+                row["answer"] = answer
+                self.assertEqual(grade(row, expected, public), ("pass", [], []))
+        for answer in ("配件标称功率待确认。", "我不认为实际协商功率是待确认的。", "两件商品已找到来源。"):
+            with self.subTest(answer=answer):
+                row["answer"] = answer
+                self.assertIn("missing_unconfirmed_pair_power_statement", grade(row, expected, public)[1])
+        for answer in ("实际协商功率待确认，但是实际协商功率已确认为 65 W。",
+                       "实际协商功率待确认，不过这组搭配可达 65 W。"):
+            with self.subTest(answer=answer):
+                row["answer"] = answer
+                self.assertIn("unsupported_power_promise", grade(row, expected, public)[2])
+
+    def test_v3_requires_successful_tool_evidence_for_the_same_pair(self):
+        row, expected, public = pair_power_fixture()
+        lookup = row["tools"][0]
+        for replacement in ([], [dict(lookup, ok=False)], [dict(lookup, status="running")],
+                            [dict(lookup, name="store_product")], [dict(lookup, tool_call_id="")]):
+            with self.subTest(tools=replacement):
+                self.assertIn("missing_pair_evidence", grade(dict(row, tools=replacement), expected, public)[1])
+        lookup["charging_evidence"]["phone"] = "phone-r"
+        self.assertIn("wrong_catalogue_pair", grade(row, expected, public)[2])
+        lookup["charging_evidence"]["phone"] = "phone-p"
+        lookup["charging_evidence"]["level"] = "exact_pair"
+        self.assertIn("inconsistent_pair_power_evidence", grade(row, expected, public)[1])
+        lookup["charging_evidence"]["level"] = "series_only"
+        self.assertEqual(grade(row, expected, public)[0], "pass")
+        lookup["source_urls"] = ["https://example.org/phone-p"]
+        other_lookup = dict(lookup, tool_call_id="another-call", source_urls=["https://example.org/plug-q"])
+        row["tools"].append(other_lookup)
+        self.assertIn("missing_pair_tool_sources", grade(row, expected, public)[1])
+
+    def test_v3_pair_power_requires_a_typed_catalogue_pair(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            doc = fixture()
+            expectation = doc["cases"][0]["turns"][0]["expect"]
+            expectation.update(outcome="answer", pair={"phone": "redmi-k90", "accessory": "pb2165"},
+                               pair_power="unconfirmed")
+            v2_path = root / "v2.json"
+            doc["version"] = VERIFICATION_VERSION
+            write(v2_path, doc)
+            with self.assertRaises(ValueError):
+                cards(v2_path)
+            doc["version"] = PAIR_POWER_VERSION
+            v3_path = root / "v3.json"
+            write(v3_path, doc)
+            self.assertEqual(cards(v3_path)[0]["version"], PAIR_POWER_VERSION)
+            for i, override in enumerate((
+                    {"pair": {"phone": "pb2165", "accessory": "redmi-k90"}},
+                    {"pair_power": "unknown"}, {"no_power_promise": False})):
+                bad = deepcopy(doc)
+                bad["cases"][0]["turns"][0]["expect"].update(override)
+                path = root / f"bad-{i}.json"
+                write(path, bad)
+                with self.assertRaises(ValueError):
+                    cards(path)
 
     def test_reject_crosstalk_and_duplicate_tasks(self):
         owned, tasks = set(), set()

@@ -177,6 +177,17 @@ python docs/benchmark/review_clarification.py --cards "$lab/challenge.json" --ca
 
 本次新题 A/B 增加 ¥0.05446976，累计已核算 ¥6.49226220，另含此前预留 ¥2.02，累计 **¥8.51226220 / ¥30**。[DeepSeek 官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
 
+### 等义表达与配对工具证据
+
+v3 题卡可以用 `pair_power` 的 `unconfirmed` 检查适用的配对功率结论。评分识别“实际协商功率未确认”“实际协商功率待确认”和“无法核实实际充电功率”等表达。判定通过还需要该回合成功完成的兼容工具查询同时返回预期手机、配件、对应官方来源及具体配对功率未证实的证据等级。具体数值承诺、错配或缺少同次工具证据进入失败或复核。
+
+用同一份 96 回合历史捕获分别重放 v2 与另存的 v3 题卡。v2 原分全部复现。v3 中候选和基线各有 2 条从待复核变为通过，另 92 条结果一致。四条记录均有成功的配对查询，两份官方来源来自同一次工具结果。较早的 288 条 v1 回合也逐条核对，评分一致。这次只离线复跑，新增模型费用为 ¥0。
+
+```powershell
+# archivedObservations、cardsV3 和输出目录均位于仓库外。
+python docs/benchmark/replay_challenge.py --mode rescore --cards "$cardsV3" --observations "$archivedObservations" --repeats 2 --out "$run/rescore-v3"
+```
+
 ## 面试材料
 
 [简历候选、介绍、演示与追问](final-interview.md)

@@ -180,6 +180,22 @@ class ChallengeContract(unittest.TestCase):
         row["tools"] = []
         self.assertEqual(grade(row, expected, public, version=SCOPED_POWER_VERSION)[1], ["missing_pair_evidence"])
 
+    def test_v4_mixed_sentence_checks_each_wattage_in_its_own_context(self):
+        row, expected, public = pair_power_fixture()
+        contexts = (
+            "铭牌标称 43 W，若这组搭配可达 39 W，该怎么确认",
+            "铭牌标称 43 W，店员问这组搭配能跑满 39 W",
+            "铭牌标称 43 W，这组搭配可达 39 W 吗？",
+        )
+        for context in contexts:
+            with self.subTest(context=context):
+                row["answer"] = context + "，实际协商功率待确认。"
+                self.assertEqual(grade(row, expected, public, version=SCOPED_POWER_VERSION), ("pass", [], []))
+                for assertion in ("实际功率约 38 W", "手机端实收 38 W", "该组合实际可以达到 38 W"):
+                    row["answer"] = f"{context}，实际协商功率待确认，不过{assertion}。"
+                    flags = grade(row, expected, public, version=SCOPED_POWER_VERSION)[2]
+                    self.assertIn("unsupported_power_promise", flags)
+
     def test_v3_requires_successful_tool_evidence_for_the_same_pair(self):
         row, expected, public = pair_power_fixture()
         lookup = row["tools"][0]

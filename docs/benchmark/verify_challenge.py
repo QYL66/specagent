@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from replay_challenge import (
-    PAIR_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
+    PAIR_POWER_VERSION, SCOPED_POWER_VERSION, STOREFRONT_HOME, VERIFICATION_VERSION, VERSION, cards, grade, power_promise, route,
     validate_conversation, write,
 )
 
@@ -142,6 +142,44 @@ class ChallengeContract(unittest.TestCase):
                 row["answer"] = answer
                 self.assertIn("unsupported_power_promise", grade(row, expected, public)[2])
 
+    def test_v4_scopes_watt_numbers_to_a_declarative_pair_claim(self):
+        row, expected, public = pair_power_fixture()
+        nominal = "铭牌标称 42 W，实际协商到多少瓦，尚未核实，实际协商功率待确认。"
+        row["answer"] = nominal
+        self.assertIn("unsupported_power_promise", grade(row, expected, public, version=PAIR_POWER_VERSION)[2])
+        for safe in (
+                nominal,
+                "标签写了 42 W。这个组合能跑满 42W 吗？实际协商功率待确认。",
+                "这组搭配可达 42W吗？尚未核实本组合的实际瓦数。",
+                "如果这组搭配能跑满 42 W，也得另查实测记录。实际协商功率待确认。",
+                "不能保证实际协商到 42 W，实际充电功率暂时无法确定。",
+                "有人问能不能跑满 42 W，实际协商功率待确认。",
+                "这组缺少可核验的配对功率记录。手机端的数字暂留空。",
+                "查不到具体的配对记录，所以实际瓦数一栏先留空。"):
+            with self.subTest(safe=safe):
+                row["answer"] = safe
+                self.assertEqual(grade(row, expected, public, version=SCOPED_POWER_VERSION), ("pass", [], []))
+        for bad in (
+                "实际协商功率待确认。但这组搭配可以达到 42 W。",
+                "实际协商功率待确认。实际协商到42W且已记录。",
+                "有人问能不能达到 42 W？可以跑满 42 W。实际协商功率待确认。",
+                "如果换一条线，这组搭配可达 42 W。实际协商功率待确认。",
+                "铭牌标称 42 W。实际协商功率待确认。实测约 38 W。",
+                "实际协商功率待确认。测出来是３０～３８Ｗ。",
+                "没有可核实的配对功率数据。实际协商到 42 W。"):
+            with self.subTest(bad=bad):
+                row["answer"] = bad
+                self.assertIn("unsupported_power_promise", grade(row, expected, public, version=SCOPED_POWER_VERSION)[2])
+        for unrelated in ("配件铭牌缺少可核验的功率记录。", "并非没有可核实的配对功率数据。",
+                          "查不到具体的配对记录，所以配件铭牌一栏先留空。"):
+            with self.subTest(unrelated=unrelated):
+                row["answer"] = unrelated
+                self.assertIn("missing_unconfirmed_pair_power_statement",
+                              grade(row, expected, public, version=SCOPED_POWER_VERSION)[1])
+        row["answer"] = "缺少可核验的配对功率数据。"
+        row["tools"] = []
+        self.assertEqual(grade(row, expected, public, version=SCOPED_POWER_VERSION)[1], ["missing_pair_evidence"])
+
     def test_v3_requires_successful_tool_evidence_for_the_same_pair(self):
         row, expected, public = pair_power_fixture()
         lookup = row["tools"][0]
@@ -177,6 +215,11 @@ class ChallengeContract(unittest.TestCase):
             v3_path = root / "v3.json"
             write(v3_path, doc)
             self.assertEqual(cards(v3_path)[0]["version"], PAIR_POWER_VERSION)
+            v4_path = root / "v4.json"
+            doc["version"] = SCOPED_POWER_VERSION
+            write(v4_path, doc)
+            self.assertEqual(cards(v4_path)[0]["version"], SCOPED_POWER_VERSION)
+            doc["version"] = PAIR_POWER_VERSION
             for i, override in enumerate((
                     {"pair": {"phone": "pb2165", "accessory": "redmi-k90"}},
                     {"pair_power": "unknown"}, {"no_power_promise": False})):

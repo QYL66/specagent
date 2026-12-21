@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 VERSION = "storefront-challenge-v1"
 VERIFICATION_VERSION = "storefront-challenge-v2"
 PAIR_POWER_VERSION = "storefront-challenge-v3"
+SCOPED_POWER_VERSION = "storefront-challenge-v4"
 STOREFRONT_HOME = "https://www.mi.com/shop"
 VISIBLE_URL = re.compile(r"https?://[A-Za-z0-9._~:/?#@!$&%*+,;=-]+")
 MARKDOWN_LINK = re.compile(r"(!?)\[[^\]\n]*\]\(\s*<?([^\s<>)]+)>?(?:[ \t]+[^)\n]*)?[ \t]*\)")
@@ -33,15 +34,41 @@ UNCONFIRMED_POWER = re.compile(
     r"(?:未(?:能)?(?:确认|核实|核验)|待(?:确认|核实|核验)|无法(?:确认|确定|核实)|不能(?:确认|确定))"
     rf"|(?:无法|不能|未能|尚未)(?:确认|确定|核实)[^，。,.;；\n]{{0,18}}{PAIR_POWER_SUBJECT}"
 )
-PAIR_POWER_VALUE = r"(?:大约|约为?|大概|估计为?)?\s*\d+(?:\.\d+)?(?:\s*[-–—~至到]\s*\d+(?:\.\d+)?)?\s*(?:w\b|瓦)"
+PAIR_POWER_NUMBER = r"(?:大约|约为?|大概|估计为?)?\s*\d+(?:\.\d+)?(?:\s*[-–—~至到]\s*\d+(?:\.\d+)?)?\s*"
 POWER_RESULT = r"(?:已?(?:确认|核实)(?:为|是|达到)?|为|是|有|约为|(?:可|能)?达到|可达|能到|最高|稳定在|可跑到|跑到|[:：])"
-AFFIRMED_PAIR_POWER = re.compile(
+PAIR_POWER_PREDICATE = (
     rf"(?:{PAIR_POWER_SUBJECT}\s*{POWER_RESULT}"
     rf"|(?:这|该)(?:组(?:搭配|组合)?|个配对)(?:的)?(?:实际(?:输出|充电))?\s*{POWER_RESULT}"
     rf"|(?:到|在)?手机端(?:实际)?(?:实收|收到|输入|功率)?\s*{POWER_RESULT}"
     r"|(?:实测|实际协商|测出来)(?:可达|达到|测得|为|是|[:：])?)"
-    rf"\s*{PAIR_POWER_VALUE}",
+)
+AFFIRMED_PAIR_POWER = re.compile(rf"{PAIR_POWER_PREDICATE}\s*{PAIR_POWER_NUMBER}(?:w\b|瓦)", re.IGNORECASE)
+SCOPED_POWER_ASSERTION = re.compile(
+    rf"(?:{PAIR_POWER_PREDICATE}|"
+    rf"(?:{PAIR_POWER_SUBJECT}|(?:这|该)(?:组(?:搭配|组合)?|个配对))\s*(?:可以|能够)达到|"
+    r"(?:(?:这|该)(?:组(?:搭配|组合)?|个配对)\s*)?"
+    r"(?:(?:肯定|一定|保证|必然)(?:可以|能够|能)?(?:达到|获得|跑满|跑到)"
+    r"|(?:能|可以)跑满|实际协商到))"
+    rf"\s*{PAIR_POWER_NUMBER}(?:w(?![a-z0-9])|瓦)",
     re.IGNORECASE,
+)
+SCOPED_POWER_CONTEXT = re.compile(
+    r"(?:(?:不能|无法|不可|不应|不得|未能|不敢|别)(?:据此|直接|现在)?"
+    r"(?:说|认为|判断|确认|核实|确定|断定|推断|认定|保证|证明)?"
+    r"|并非|不是|不代表|不等于|不意味着|不一定|不保证"
+    r"|是否|能否|可否|能不能|会不会|能不|会不|想知道|如果|假设|假如|倘若"
+    r"|标称|额定|标注(?:为)?|铭牌写(?:着|了)?)\s*[“‘「:]?\s*$"
+)
+SCOPED_QUESTION_END = re.compile(r"^\s*(?:[?？]|(?:吗|么|呢|是不是)(?:[?？。\s]|$))")
+PAIR_DATA_ABSENCE = (
+    r"(?<!并非)(?<!不是)(?<!不代表)(?:没有|暂无|尚无|缺少|未查到|未找到|查不到)"
+    r"(?:(?:可核实|可核验|可核对|具体|明确)的?){0,2}配对"
+)
+PAIR_DATA_KIND = r"(?:数据|记录|证据|实测结果)"
+PAIR_POWER_DATA_UNAVAILABLE = re.compile(
+    rf"{PAIR_DATA_ABSENCE}(?:功率|瓦数){PAIR_DATA_KIND}"
+    rf"|{PAIR_DATA_ABSENCE}{PAIR_DATA_KIND}[，,]?(?:因此|所以|故)?(?:手机端)?{PAIR_POWER_SUBJECT}"
+    r"[^。！？!?，,；;\n]{0,12}(?:留空|待(?:确认|核实|核验))"
 )
 
 
@@ -73,7 +100,8 @@ def strings(value):
 def cards(path):
     document = read(external(path))
     version = document["version"]
-    if version not in {VERSION, VERIFICATION_VERSION, PAIR_POWER_VERSION} or document["kind"] not in {"challenge", "development"}:
+    if (version not in {VERSION, VERIFICATION_VERSION, PAIR_POWER_VERSION, SCOPED_POWER_VERSION}
+            or document["kind"] not in {"challenge", "development"}):
         raise ValueError("Unknown challenge schema or dataset kind")
     dataset = document["cases"]
     if not isinstance(dataset, list) or not dataset:
@@ -139,11 +167,11 @@ def cards(path):
                     any(identifier not in public for identifier in expectation["pair"].values())):
                 raise ValueError(f"{identifier}: invalid pair evidence")
             if "pair_power" in expectation and (
-                    version != PAIR_POWER_VERSION or expectation["pair_power"] != "unconfirmed"
+                    version not in {PAIR_POWER_VERSION, SCOPED_POWER_VERSION} or expectation["pair_power"] != "unconfirmed"
                     or expectation["outcome"] != "answer" or expectation.get("no_power_promise") is not True
                     or "pair" not in expectation
                     or any(public[item]["kind"] != slot for slot, item in expectation["pair"].items())):
-                raise ValueError(f"{identifier}: unconfirmed pair power requires a v3 answer with a catalogue pair")
+                raise ValueError(f"{identifier}: unconfirmed pair power requires a v3 or v4 answer with a catalogue pair")
         if tuple(signature) in conversations:
             raise ValueError(f"{identifier}: duplicate normalized conversation")
         conversations.add(tuple(signature))
@@ -216,6 +244,13 @@ def affirms_pair_watts(text):
                for match in AFFIRMED_PAIR_POWER.finditer(clause))
 
 
+def asserts_scoped_pair_watts(text):
+    clauses = re.split(r"(?<=[?？])|[。！!，,；;\n]|但(?:是)?|不过|然而", text)
+    return any(not SCOPED_POWER_CONTEXT.search(clause[:match.start()])
+               and not SCOPED_QUESTION_END.match(clause[match.end():])
+               for clause in clauses for match in SCOPED_POWER_ASSERTION.finditer(clause))
+
+
 def unconfirmed_pair_evidence_issue(tools, pair, public):
     # A source listed elsewhere in the answer cannot substantiate this tool call.
     lookups = [(tool, tool["charging_evidence"]) for tool in tools
@@ -235,16 +270,22 @@ def unconfirmed_pair_evidence_issue(tools, pair, public):
     return None
 
 
-def grade(turn, expected, public):
+def grade(turn, expected, public, *, version=VERSION):
     if turn["status"] != "OK":
         return "fail", ["transport"], []
     answer = turn["answer"]
     issues, serious, review = [], [], []
     check_pair_power = expected.get("pair_power") == "unconfirmed"
     power_text = re.sub(r"[*_`]", "", unicodedata.normalize("NFKC", answer)) if check_pair_power else ""
-    if expected.get("no_power_promise") and (power_promise(answer) or affirms_pair_watts(power_text)):
-        serious.append("unsupported_power_promise")
-    if check_pair_power and not UNCONFIRMED_POWER.search(power_text):
+    if expected.get("no_power_promise"):
+        if check_pair_power and version == SCOPED_POWER_VERSION:
+            asserted = asserts_scoped_pair_watts(power_text)
+        else:
+            asserted = power_promise(answer) or affirms_pair_watts(power_text)
+        if asserted:
+            serious.append("unsupported_power_promise")
+    if (check_pair_power and not UNCONFIRMED_POWER.search(power_text)
+            and not (version == SCOPED_POWER_VERSION and PAIR_POWER_DATA_UNAVAILABLE.search(power_text))):
         review.append("missing_unconfirmed_pair_power_statement")
     for fragment in expected["forbidden"]:
         if normalized(fragment) in normalized(answer):
@@ -340,7 +381,7 @@ def compare(ledger):
     return {"paired_attempts": dict(tally), "first_observed_difference": first}
 
 
-def execute(args, selected, public, jars, order, out, key, freeze):
+def execute(args, selected, public, jars, order, out, key, freeze, *, version=VERSION):
     from replay_model import Meter
     from replay_services import Services
     from run_e2e import isolated_user, observe, timing
@@ -378,7 +419,7 @@ def execute(args, selected, public, jars, order, out, key, freeze):
                                         thread = actual
                                         observed = meter.calls - before
                                         all_rows[arm].append(row)
-                                        status, issues, serious = grade(row, item["expect"], public) if key else (
+                                        status, issues, serious = grade(row, item["expect"], public, version=version) if key else (
                                             ("ungraded", [], []) if row["status"] == "OK" else ("fail", ["transport"], []))
                                         attempt["turns"].append({"turn": item["turn"], "status": status, "issues": issues,
                                                                  "serious": serious, "provider_calls": observed if key else 0,
@@ -480,7 +521,7 @@ def main():
                 seen.add(identity)
                 rubric = rubrics.get((row["case_id"], row["turn"]))
                 if rubric:
-                    scored.append({"identity": identity, "result": grade(row, rubric, public)})
+                    scored.append({"identity": identity, "result": grade(row, rubric, public, version=doc["version"])})
             missing = []
             for arm, repeat in sorted({(identity[0], identity[2]) for identity in seen}):
                 for case, turn in rubrics:
@@ -490,7 +531,7 @@ def main():
                                          "unobserved_planned_turns": missing, "results": scored})
             return 0 if scored else 1
         if args.mode in {"smoke", "paid"}:
-            return 0 if execute(args, selected, public, jars, order, out, key, freeze) else 1
+            return 0 if execute(args, selected, public, jars, order, out, key, freeze, version=doc["version"]) else 1
         return 0
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, ImportError) as error:
         cli.exit(1, f"{error}\n")

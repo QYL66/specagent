@@ -325,6 +325,28 @@ class StoreSourcesHttpTest {
         }
     }
 
+    @Test
+    void doesNotRestoreRetiredDevicesWhenAReplacementIsUnknown() {
+        try (var client = McpClientBuilder.create("specagent-unknown-replacement")
+                .streamableHttpTransport("http://127.0.0.1:" + port + "/mcp")
+                .header("X-SpecAgent-Mcp-Token", "mcp-test-token").buildSync()) {
+            client.initialize().block(Duration.ofSeconds(5));
+            var old = Map.<String, Object>of("model", "K90", "accessory", "PB2165");
+            String meta = "io.github.qyl66.specagent/user_turns";
+            String previous = "上一回合按 K90 和 PB2165 核对快充。";
+            var newPhone = client.callTool("store_compatibility", old,
+                            Map.of(meta, List.of("手机型号换成未收录的测试机。充电宝原样。", previous)))
+                    .block(Duration.ofSeconds(5));
+            var newAccessory = client.callTool("store_compatibility", old,
+                            Map.of(meta, List.of("充电配件已经改成一款未收录的适配器。手机没换。", previous)))
+                    .block(Duration.ofSeconds(5));
+            assertThat(newPhone.isError()).isTrue();
+            assertThat(((TextContent) newPhone.content().get(0)).text()).contains("手机具体型号").doesNotContain("铭牌");
+            assertThat(newAccessory.isError()).isTrue();
+            assertThat(((TextContent) newAccessory.content().get(0)).text()).contains("充电配件具体型号");
+        }
+    }
+
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @Import({McpServerConfig.class, McpAccessConfiguration.class, StoreTools.class})

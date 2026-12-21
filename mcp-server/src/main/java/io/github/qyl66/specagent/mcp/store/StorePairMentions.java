@@ -47,6 +47,10 @@ final class StorePairMentions {
     private static final Pattern NEGATED_RETURN = Pattern.compile("(?:不|不要|不用|不必|不是要|不打算|别)\\s*$");
     private static final Pattern PHONE_SLOT = Pattern.compile("手机|机型");
     private static final Pattern ACCESSORY_SLOT = Pattern.compile("充电宝|充电器|配件");
+    private static final String CHANGE_QUALIFIERS = "\\s*(?:(?:现在|实际|已经|刚刚|最终|最后|本次|这次|已|刚|先)\\s*)*$";
+    private static final Pattern PHONE_CHANGE = Pattern.compile("(?:手机(?:的)?(?:型号|机型)?|机型)" + CHANGE_QUALIFIERS);
+    private static final Pattern ACCESSORY_CHANGE = Pattern.compile(
+            "(?:(?:充电宝|充电器|配件)(?:的)?(?:型号)?)" + CHANGE_QUALIFIERS);
     private static final Pattern EXPLICIT_ACCESSORY_CARRY = Pattern.compile(
             "(?:配件|充电宝|充电器)(?:这边|方面)?(?:还是|仍是|仍用|沿用|继续用|继续使用)(?:上一[轮次]|前一轮|之前|前面|刚才|原先)(?:的)?(?:那[个款台])?");
     private static final Pattern DENIED_ACCESSORY_CARRY = Pattern.compile(
@@ -57,6 +61,7 @@ final class StorePairMentions {
     }
 
     static Entry resolve(List<String> newestFirst, List<Entry> entries, List<Entry> otherEntries) {
+        Pattern changeTarget = isPhone(entries) ? PHONE_CHANGE : ACCESSORY_CHANGE;
         for (int index = 0; index < newestFirst.size(); index++) {
             String utterance = Normalizer.normalize(newestFirst.get(index), Normalizer.Form.NFKC);
             var correction = CORRECTION.matcher(utterance);
@@ -74,7 +79,8 @@ final class StorePairMentions {
                 }
                 var boundary = CLAUSE.matcher(utterance);
                 int clauseEnd = boundary.find(end) ? boundary.start() : utterance.length();
-                if (!mentions(utterance.substring(end, clauseEnd), entries).isEmpty()) {
+                if (changeTarget.matcher(utterance).region(0, correction.start()).find()
+                        || !mentions(utterance.substring(end, clauseEnd), entries).isEmpty()) {
                     slotCorrection = end;
                 }
             }
@@ -115,6 +121,10 @@ final class StorePairMentions {
             List<Mention> matches = mentions(utterance.substring(offset), entries);
             if (!matches.isEmpty()) {
                 return onlyUnambiguousEntry(matches);
+            }
+            // An explicit replacement with no catalogue match leaves this slot unresolved.
+            if (slotCorrection >= 0) {
+                return null;
             }
             if (RESET_SCOPE.matcher(utterance).find() && (isPhone(entries)
                     || !EXPLICIT_ACCESSORY_CARRY.matcher(utterance).find()

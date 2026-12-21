@@ -149,6 +149,14 @@ class StoreCatalog {
             String missing = phone == null && accessory == null ? "手机和充电配件"
                     : phone == null ? "手机" : "充电配件";
             String clarification = "请确认本次要核对的" + missing + "具体型号。";
+            if (phone == null) {
+                clarification += "\n- 手机型号可在系统设置的设备信息中查看。";
+            }
+            if (accessory == null) {
+                clarification += "\n- 充电配件型号可从机身铭牌、包装完整品名或具体官方商品页核对。"
+                        + "标称功率、接口类型和套装简称只能缩小范围。";
+            }
+            clarification += "\n型号未核验前，实际协商功率待确认。";
             return new CatalogueAnswer(clarification, List.of(),
                     Map.of("level", "clarification", "display", clarification), true);
         }

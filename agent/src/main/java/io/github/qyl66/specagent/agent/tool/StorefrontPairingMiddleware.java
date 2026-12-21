@@ -59,14 +59,15 @@ public final class StorefrontPairingMiddleware implements MiddlewareBase {
             return next.apply(input);
         }
         StorefrontAnswerPolicy policy = StorefrontAnswerPolicy.detect(turns);
+        boolean localGuide = policy == StorefrontAnswerPolicy.ACCESSORY_CABLE_GUIDE;
         boolean policyLookup = policy.evidencePolicy() == StorefrontAnswerPolicy.QUICK_REPAIR;
-        if (!policyLookup && policy != StorefrontAnswerPolicy.PAIRING) {
+        if (!localGuide && !policyLookup && policy != StorefrontAnswerPolicy.PAIRING) {
             return next.apply(input);
         }
         String tool = policyLookup ? StorefrontAnswerPolicy.POLICY_TOOL : StorefrontAnswerPolicy.PAIRING_TOOL;
-        boolean available = (policyLookup ? canReadPolicy : canPair)
+        boolean available = !localGuide && (policyLookup ? canReadPolicy : canPair)
                 && input.tools().stream().anyMatch(schema -> tool.equals(schema.getName()));
-        if (!available && !policyLookup) {
+        if (!available && !policyLookup && !localGuide) {
             return next.apply(input);
         }
 

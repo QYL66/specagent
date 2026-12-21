@@ -132,8 +132,9 @@ class McpToolProxyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"PB2165给红米K90能跑多少瓦？,true", "如何查看售后进度？,false"})
-    void usesTheReadOnlyCatalogueWithoutAskingTheModelToSelectIt(String question, boolean paired) {
+    @CsvSource({"PB2165给红米K90能跑多少瓦？,true,false", "如何查看售后进度？,false,false",
+            "只想比较充电宝的自带线要看哪些参数？,false,true"})
+    void usesTheReadOnlyCatalogueWithoutAskingTheModelToSelectIt(String question, boolean paired, boolean guide) {
         String name = StorefrontAnswerPolicy.PAIRING_TOOL;
         when(client.getName()).thenReturn("specagent");
         Tool definition = Tool.builder().name(name).description("快充兼容核对")
@@ -153,7 +154,7 @@ class McpToolProxyTest {
         Model normal = new Model() {
             @Override
             public Flux<ChatResponse> stream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
-                assertThat(paired).isFalse();
+                assertThat(paired || guide).isFalse();
                 return Flux.just(ChatResponse.builder().finishReason("stop")
                         .content(List.of(TextBlock.builder().text("普通售后回答").build())).build());
             }
@@ -171,7 +172,11 @@ class McpToolProxyTest {
                 .put(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question)).build();
         var answer = agent.call(List.of(new UserMessage(question)), context).block(Duration.ofSeconds(7));
         assertThat(answer).isNotNull();
-        assertThat(answer.getTextContent()).isEqualTo(paired ? verified : "普通售后回答");
+        if (guide) {
+            assertThat(answer.getTextContent()).contains("包装清单", "https://www.mi.com/shop");
+        } else {
+            assertThat(answer.getTextContent()).isEqualTo(paired ? verified : "普通售后回答");
+        }
         if (paired) {
             verify(client).callTool(eq(name), anyMap(),
                     eq(Map.of(StorefrontAnswerPolicy.USER_TURNS_META, List.of(question))));

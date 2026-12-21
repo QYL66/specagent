@@ -78,9 +78,16 @@ class StoreSourcesHttpTest {
         assertThat(catalogue.compatibilityForTurns(List.of("K90 Pro Max 搭配立式风冷无线充Pro")).text())
                 .contains("REDMI K90 Pro Max", "小米50W立式风冷无线充 Pro", "实际协商功率未确认");
         assertThat(catalogue.compatibilityForTurns(List.of("红米 K90 配小米 90W 套装?")).text())
-                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+                .contains("请确认本次要核对的充电配件具体型号", "铭牌", "只能缩小范围");
         assertThat(catalogue.compatibilityForTurns(List.of("红米Turbo 5 配 20000 自带线 167 瓦的充电宝")).text())
-                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+                .contains("请确认本次要核对的充电配件具体型号", "铭牌", "只能缩小范围");
+        var unidentified = catalogue.compatibilityForTurns(List.of("手机包装没了，充电配件铭牌只看得见 60W 和 USB-C。"));
+        assertThat(unidentified.clarification()).isTrue();
+        assertThat(unidentified.chargingEvidence()).containsEntry("level", "clarification")
+                .doesNotContainKeys("phone", "accessory", "rated_output");
+        assertThat(unidentified.sources()).isEmpty();
+        assertThat(unidentified.text()).contains("手机和充电配件具体型号", "系统设置", "铭牌", "只能缩小范围",
+                "实际协商功率待确认");
         var carCharger = catalogue.compatibilityForTurns(List.of("车充型号是小米1A1C 100W。",
                 "米17普通款用个车充，能跑100W吗？"));
         assertThat(carCharger.chargingEvidence()).containsEntry("phone", "xiaomi-17")
@@ -91,15 +98,15 @@ class StoreSourcesHttpTest {
         assertThat(ultra.chargingEvidence()).containsEntry("phone", "xiaomi-17-ultra")
                 .containsEntry("accessory", "mi-30w-magnet").containsEntry("level", "no_pair_data");
         assertThat(catalogue.compatibilityForTurns(List.of("117U配小米30W磁吸无线充")).text())
-                .isEqualTo("请确认本次要核对的手机具体型号。");
+                .contains("请确认本次要核对的手机具体型号", "系统设置").doesNotContain("铭牌");
         assertThat(catalogue.compatibilityForTurns(List.of("小米17用100W车充")).text())
-                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+                .contains("请确认本次要核对的充电配件具体型号", "铭牌", "只能缩小范围");
         assertThat(catalogue.compatibilityForTurns(List.of("红米K80普通款。", "小米90W套装一直充到90吗？")).text())
-                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+                .contains("请确认本次要核对的充电配件具体型号", "铭牌", "只能缩小范围");
         assertThat(catalogue.compatibilityForTurns(List.of("是小米90W充电器套装。", "红米K80普通款。")).chargingEvidence())
                 .containsEntry("phone", "redmi-k80").containsEntry("accessory", "mi-90w-charger-kit");
         assertThat(catalogue.compatibilityForTurns(List.of("换一组，配件是PB2165。", "红米K80配PB2165。")).text())
-                .isEqualTo("请确认本次要核对的手机具体型号。");
+                .contains("请确认本次要核对的手机具体型号", "系统设置").doesNotContain("铭牌");
     }
 
     @Test
@@ -198,7 +205,7 @@ class StoreSourcesHttpTest {
                             Map.of("io.github.qyl66.specagent/user_turns", List.of("替别人查 PB2165 能跑多少瓦？", "我自己用 K90")))
                     .block(Duration.ofSeconds(5));
             assertThat(missing.isError()).isTrue();
-            assertThat(((TextContent) missing.content().get(0)).text()).isEqualTo("请确认本次要核对的手机具体型号。");
+            assertThat(((TextContent) missing.content().get(0)).text()).contains("请确认本次要核对的手机具体型号", "系统设置").doesNotContain("铭牌");
 
             var explicit = client.callTool("store_compatibility", guessed,
                             Map.of("io.github.qyl66.specagent/user_turns",

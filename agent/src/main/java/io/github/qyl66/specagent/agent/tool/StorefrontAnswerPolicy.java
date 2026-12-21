@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 /** Guarded storefront turns keep model answer tokens off SSE until a grounded answer is selected. */
 public enum StorefrontAnswerPolicy {
-    STANDARD, PAIRING, CHARGING_HAZARD, AMBIGUOUS_TRIM, QUICK_REPAIR, REPAIR_AND_LABEL_POWER;
+    STANDARD, PAIRING, CHARGING_HAZARD, AMBIGUOUS_TRIM, QUICK_REPAIR, REPAIR_AND_LABEL_POWER, ACCESSORY_CABLE_GUIDE;
 
     public static final String USER_TURNS_META = "io.github.qyl66.specagent/user_turns";
     public static final String PAIRING_TOOL = "store_compatibility";
@@ -55,13 +55,23 @@ public enum StorefrontAnswerPolicy {
             "充(?:电)?到\\s*(?:\\d+(?:\\.\\d+)?\\s*(?:w(?![a-z])|瓦|(?=吗|么|[？?]|$))|多少\\s*(?:w(?![a-z])|瓦))"
                     + "|(?:能|可以).{0,8}满\\s*\\d+|吃(?:多少|多大)功率",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern ACTUAL_CHARGE_REQUEST = Pattern.compile(
+            "(?:判断|确认|核对|查|看).{0,8}实际(?:充电|协商)?(?:速度|功率|瓦数)");
+    private static final Pattern UNIDENTIFIED_ACCESSORY = Pattern.compile(
+            "(?:配件|充电套装|充电器|无线充).{0,24}(?:无其他信息|信息不全|没(?:有|找到)(?:其他信息|具体型号|具体商品页|完整品名))");
+    private static final Pattern KNOWN_PHONE_CONTEXT = Pattern.compile(
+            "确认.{0,5}手机|手机(?:型号|机型|已知)|手机.{0,5}(?:是|用)|小米|红米|xiaomi|redmi", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CABLE_FIELD_REQUEST = Pattern.compile(
+            "(?:哪些|什么|哪几项|这几项).{0,4}(?:字段|规格|参数)|(?:字段|规格|参数).{0,6}(?:怎么看|怎么查)");
+    private static final Pattern CABLE_FIELD_ONLY = Pattern.compile(
+            "只(?:想|需要)?(?:比(?:较)?|看|查|关心)|不(?:配|搭配|考虑|涉及|用).{0,5}手机|无需.{0,5}手机");
     private static final Pattern POWER_ACCESSORY = Pattern.compile(
-            "充电宝|充电器|车充|无线充|适配器|\\d+\\s*(?:w|瓦)\\s*套装", Pattern.CASE_INSENSITIVE);
+            "充电宝|充电器|车充|无线(?:快)?充|适配器|\\d+\\s*(?:w|瓦)\\s*套装", Pattern.CASE_INSENSITIVE);
     private static final Pattern PAIRING_TOPIC = Pattern.compile(
-            "功率|多少瓦|\\d\\s*(?:w(?![a-z])|瓦)|满速|满(?:多少|多大)|快充|兼容|搭配|适配|协商|实测|充得快|给.{0,16}充",
+            "功率|多少瓦|瓦数|\\d\\s*(?:w(?![a-z])|瓦)|满速|满(?:多少|多大)|快充|兼容|搭配|适配|协商|实测|充得快|给.{0,16}充",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern PAIRING_FOLLOWUP = Pattern.compile(
-            "型号|机型|配件|充电器|充电宝|自带线|车充|无线充|小米|红米|xiaomi|redmi|"
+            "型号|机型|配件|充电器|充电宝|自带线|车充|无线充|小米|红米|xiaomi|redmi|\\d+\\s*(?:w|瓦)\\s*套装|"
                     + "(?<![a-z0-9])(?:k|pb|plm)\\s*\\d+|(?<![a-z0-9])\\d{2}\\s*(?:u|ultra|pro)(?![a-z])",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern HISTORICAL_PAIR_FOLLOWUP = Pattern.compile(
@@ -103,6 +113,10 @@ public enum StorefrontAnswerPolicy {
         if (isConversationRecap(latest)) {
             return STANDARD;
         }
+        if (latest.contains("充电宝") && latest.contains("自带线") && CABLE_FIELD_REQUEST.matcher(latest).find()
+                && CABLE_FIELD_ONLY.matcher(latest).find() && !ACTUAL_CHARGE_REQUEST.matcher(latest).find()) {
+            return ACCESSORY_CABLE_GUIDE;
+        }
         if (pairing(latest) || historicalPairFollowup(latest, newestFirst) || (latest.length() <= 40 && newestFirst.size() > 1
                 && PAIRING_FOLLOWUP.matcher(latest).find()
                 && !latest.matches(".*(?:换个问题|换一组|上一组不算|另外|再问|价格|库存|哪个好|屏幕|相机|优惠|售后|订单).*")
@@ -123,7 +137,9 @@ public enum StorefrontAnswerPolicy {
 
     private static boolean pairing(String value) {
         return CHARGING.matcher(value).find() && (PAIR.matcher(value).find() && PAIRING_TOPIC.matcher(value).find()
-                || OUTPUT_TARGET.matcher(value).find() && POWER_ACCESSORY.matcher(value).find());
+                || POWER_ACCESSORY.matcher(value).find()
+                        && (OUTPUT_TARGET.matcher(value).find() || ACTUAL_CHARGE_REQUEST.matcher(value).find())
+                || UNIDENTIFIED_ACCESSORY.matcher(value).find() && KNOWN_PHONE_CONTEXT.matcher(value).find());
     }
 
     public static boolean isConversationRecap(String text) {
@@ -156,6 +172,11 @@ public enum StorefrontAnswerPolicy {
             }
             return repair;
         }
+        if (this == ACCESSORY_CABLE_GUIDE) {
+            return "判断充电宝是否自带线，请核对官方商品规格或结构图中有无一体式或可收纳线，"
+                    + "并查看包装清单，区分机身自带线和盒内另附的线。若已标明自带线，再看线的接头类型。"
+                    + "请提供两款充电宝的完整品名或型号，也可在[小米商城](https://www.mi.com/shop)打开各自的官方商品页核对。";
+        }
         if (verified != null) {
             return verified;
         }
@@ -175,10 +196,13 @@ public enum StorefrontAnswerPolicy {
                 return clarification(phone);
             }
         }
-        return "暂未取得可核对的配对证据。请提供这次的具体手机和充电配件型号，或稍后重试。";
+        return "暂未取得可核对的配对证据。请提供手机设置里显示的具体型号，及充电配件铭牌上的型号或包装完整品名。"
+                + "标称功率和接口类型只能缩小范围。";
     }
 
     private static String clarification(boolean needsPhone) {
-        return needsPhone ? "请确认本次要核对的手机具体型号。" : "请确认本次要核对的充电配件具体型号。";
+        return needsPhone ? "请确认本次要核对的手机具体型号，可在系统设置的设备信息中查看。"
+                : "请确认本次要核对的充电配件具体型号，可查看机身铭牌、包装完整品名或官方商品页。"
+                        + "标称功率和接口类型只能缩小范围。";
     }
 }

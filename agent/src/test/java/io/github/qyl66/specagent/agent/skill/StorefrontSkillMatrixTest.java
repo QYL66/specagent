@@ -169,11 +169,11 @@ class StorefrontSkillMatrixTest {
         assertThat(StorefrontAnswerPolicy.detect(List.of("用小米17 Pro，配件是PB2165。", "这块两万165W的我用能满速吗？")))
                 .isEqualTo(StorefrontAnswerPolicy.PAIRING);
         assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, "这套肯定满速。", "这块两万165W的我用能满速吗？"))
-                .isEqualTo("请确认本次要核对的手机具体型号。");
+                .contains("请确认本次要核对的手机具体型号", "系统设置").doesNotContain("铭牌");
         assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, null, "K90 系列配 PB2165，能跑多少？"))
-                .isEqualTo("请确认本次要核对的手机具体型号。");
+                .contains("请确认本次要核对的手机具体型号", "系统设置").doesNotContain("铭牌");
         assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, null, "我的是小米 15 Pro，手头的无线充能到 50 瓦不？"))
-                .isEqualTo("请确认本次要核对的充电配件具体型号。");
+                .contains("请确认本次要核对的充电配件具体型号", "铭牌", "只能缩小范围");
         assertThat(StorefrontAnswerPolicy.PAIRING.safeAnswer(null, "肯定能满速", "小米17 Pro 搭 PB2165"))
                 .contains("实际协商功率待核实").doesNotContain("肯定", "请确认本次");
         assertThat(StorefrontAnswerPolicy.detect(List.of("到店所谓一小时修好，谁都能用吗，官方怎么约？")))
@@ -205,6 +205,29 @@ class StorefrontSkillMatrixTest {
         assertThat(StorefrontAnswerPolicy.detect(List.of("是自带线10000 165W那款。", "红米Note17普通版连我那个充电宝能不能满速？")))
                 .isEqualTo(StorefrontAnswerPolicy.PAIRING);
         assertThat(StorefrontAnswerPolicy.detect(List.of("换一组，配件是PB2165。", accessory)))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+    }
+
+    @Test
+    void recognizesMissingChargingIdentifiersAndKeepsAccessoryFieldGuidanceSeparate() {
+        String unclear = "盒上写着无线快充，想确认我这台手机实际充电速度。";
+        assertThat(StorefrontAnswerPolicy.detect(List.of(unclear))).isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("手机设置里哪个字段是型号，配件又该看什么？", unclear)))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        String unidentified = "红米 K80 已确认，配件上写着快充套装，没有具体型号。";
+        assertThat(StorefrontAnswerPolicy.detect(List.of(unidentified))).isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("只看得见 65W 套装，有什么办法核对？", unidentified)))
+                .isEqualTo(StorefrontAnswerPolicy.PAIRING);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("那个 65W 套装现在价格多少？", unidentified)))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+        assertThat(StorefrontAnswerPolicy.detect(List.of("无线耳机包装没有具体型号，哪里可以问客服？")))
+                .isEqualTo(StorefrontAnswerPolicy.STANDARD);
+
+        assertThat(StorefrontAnswerPolicy.detect(List.of("比较充电宝时只看自带线，需要检查哪些规格？")))
+                .isEqualTo(StorefrontAnswerPolicy.ACCESSORY_CABLE_GUIDE);
+        assertThat(StorefrontAnswerPolicy.ACCESSORY_CABLE_GUIDE.safeAnswer(null, null, null))
+                .contains("一体式", "包装清单", "https://www.mi.com/shop").doesNotContain("手机型号");
+        assertThat(StorefrontAnswerPolicy.detect(List.of("帮我查两款充电宝的自带线和输出，分别是 PB2165 和 PB1050。")))
                 .isEqualTo(StorefrontAnswerPolicy.STANDARD);
     }
 

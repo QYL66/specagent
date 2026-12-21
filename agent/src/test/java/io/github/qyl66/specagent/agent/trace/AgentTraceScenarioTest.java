@@ -377,6 +377,8 @@ class AgentTraceScenarioTest {
         ToolUseBlock pending = call("call-1", SUBMIT).use();
 
         start(List.of(pending), Flux.just(new RequireUserConfirmEvent(REPLY_ID, List.of(pending))));
+        // 简单导出器只接收已结束的 span，读取到本批即证明它已在等待前结束。
+        long batchEndBeforeWaiting = batchSpan().getEndEpochNanos();
         clock.advance(300_000);
         endRoot();
 
@@ -384,8 +386,7 @@ class AgentTraceScenarioTest {
                 .isEqualTo(RagentAttributes.OUTCOME_AWAITING);
         assertThat(batchSpan().getAttributes().get(AgentTraceAttributes.LEVEL))
                 .isEqualTo(AgentTraceAttributes.LEVEL_WARNING);
-        // 批 span 也不许跨等待：它在事件落完那刻就收了，之后那五分钟与本次运行的耗时无关
-        assertThat(durationMillis(batchSpan())).isZero();
+        assertThat(batchSpan().getEndEpochNanos()).isEqualTo(batchEndBeforeWaiting);
 
         assertSpanNames(ROOT_SPAN, BATCH_SPAN);
         assertInvariants(List.of(), List.of("call-1"));

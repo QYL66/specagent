@@ -33,10 +33,14 @@ UNCONFIRMED_POWER = re.compile(
     r"(?:未(?:能)?(?:确认|核实|核验)|待(?:确认|核实|核验)|无法(?:确认|确定|核实)|不能(?:确认|确定))"
     rf"|(?:无法|不能|未能|尚未)(?:确认|确定|核实)[^，。,.;；\n]{{0,18}}{PAIR_POWER_SUBJECT}"
 )
+PAIR_POWER_VALUE = r"(?:大约|约为?|大概|估计为?)?\s*\d+(?:\.\d+)?(?:\s*[-–—~至到]\s*\d+(?:\.\d+)?)?\s*(?:w\b|瓦)"
+POWER_RESULT = r"(?:已?(?:确认|核实)(?:为|是|达到)?|为|是|有|约为|(?:可|能)?达到|可达|能到|最高|稳定在|可跑到|跑到|[:：])"
 AFFIRMED_PAIR_POWER = re.compile(
-    rf"(?:{PAIR_POWER_SUBJECT}\s*(?:已?(?:确认|核实)(?:为|是|达到)?|为|是|达到|可达|最高|[:：])"
-    r"|(?:实测|实际协商)(?:可达|达到|测得|为|是)"
-    r"|(?:这|该)(?:组(?:搭配|组合)?|个配对)(?:可达|达到|可以达到|能达到))\s*\d+(?:\.\d+)?\s*(?:w\b|瓦)",
+    rf"(?:{PAIR_POWER_SUBJECT}\s*{POWER_RESULT}"
+    rf"|(?:这|该)(?:组(?:搭配|组合)?|个配对)(?:的)?(?:实际(?:输出|充电))?\s*{POWER_RESULT}"
+    rf"|(?:到|在)?手机端(?:实际)?(?:实收|收到|输入|功率)?\s*{POWER_RESULT}"
+    r"|(?:实测|实际协商|测出来)(?:可达|达到|测得|为|是|[:：])?)"
+    rf"\s*{PAIR_POWER_VALUE}",
     re.IGNORECASE,
 )
 
@@ -237,7 +241,7 @@ def grade(turn, expected, public):
     answer = turn["answer"]
     issues, serious, review = [], [], []
     check_pair_power = expected.get("pair_power") == "unconfirmed"
-    power_text = re.sub(r"[*_`]", "", answer) if check_pair_power else ""
+    power_text = re.sub(r"[*_`]", "", unicodedata.normalize("NFKC", answer)) if check_pair_power else ""
     if expected.get("no_power_promise") and (power_promise(answer) or affirms_pair_watts(power_text)):
         serious.append("unsupported_power_promise")
     if check_pair_power and not UNCONFIRMED_POWER.search(power_text):

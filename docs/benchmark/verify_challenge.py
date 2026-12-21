@@ -122,7 +122,9 @@ class ChallengeContract(unittest.TestCase):
         row, expected, public = pair_power_fixture()
         for answer in ("这组实际协商功率未确认。", "**实际协商功率待确认**。",
                        "实际充电功率：暂时无法确定。", "尚未核实本组合的实际瓦数。",
-                       "不能说实际功率为 60 W，实际协商功率仍待核实。"):
+                       "不能说实际功率为 60 W，实际协商功率仍待核实。",
+                       "充电器铭牌标称 65 W。尚未核实本组合的实际瓦数。",
+                       "无法确认这组搭配稳定在 38 瓦，实际协商功率待确认。"):
             with self.subTest(answer=answer):
                 row["answer"] = answer
                 self.assertEqual(grade(row, expected, public), ("pass", [], []))
@@ -131,7 +133,11 @@ class ChallengeContract(unittest.TestCase):
                 row["answer"] = answer
                 self.assertIn("missing_unconfirmed_pair_power_statement", grade(row, expected, public)[1])
         for answer in ("实际协商功率待确认，但是实际协商功率已确认为 65 W。",
-                       "实际协商功率待确认，不过这组搭配可达 65 W。"):
+                       "实际协商功率待确认，不过这组搭配可达 65 W。",
+                       "实际协商功率待确认。实测约 38 W。",
+                       "实际协商功率待确认。这组搭配稳定在 38 瓦。",
+                       "实际协商功率待确认。到手机端有 38 W。",
+                       "实际协商功率待确认。测出来是 ３０～３８ Ｗ。"):
             with self.subTest(answer=answer):
                 row["answer"] = answer
                 self.assertIn("unsupported_power_promise", grade(row, expected, public)[2])
